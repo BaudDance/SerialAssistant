@@ -1,5 +1,5 @@
 import { useSupported } from '@vueuse/core'
-import { computed, ref, shallowRef } from 'vue'
+import { ref, shallowRef } from 'vue'
 import { useNprogress } from '@/composables/useNprogress'
 import { useRecordCache } from '@/composables/useRecordCache'
 import { createGattRequestOptions, normalizeGattProfile, writeGattValue } from '@/utils/bleGatt'
@@ -22,7 +22,7 @@ export function useBle(options = {}) {
   // 安全地访问 navigator.bluetooth，避免在不支持的环境中报错
   const bluetooth = (typeof navigator !== 'undefined' && 'bluetooth' in navigator) ? navigator.bluetooth : null
   const device = shallowRef(undefined)
-  const deviceName = computed(() => device.value?.name)
+  const deviceName = ref(undefined)
   const server = shallowRef(undefined)
   const writeCharacteristic = shallowRef(undefined)
   const notifyCharacteristic = shallowRef(undefined)
@@ -49,6 +49,7 @@ export function useBle(options = {}) {
         if (device.value && device.value !== selectedDevice)
           device.value.removeEventListener('gattserverdisconnected', onDisconnected)
         device.value = selectedDevice
+        deviceName.value = selectedDevice.name
         return selectedDevice
       }
       return null
@@ -125,6 +126,39 @@ export function useBle(options = {}) {
   }
 
   /**
+   * 尝试读取 GAP 名称，绕过浏览器复用设备对象时的旧名称缓存
+   * @returns {Promise<void>} 读取失败、空名称或超时均保留浏览器提供的名称
+   */
+  async function refreshDeviceName() {
+    const selectedDevice = device.value
+    const connectedServer = server.value
+    let timeoutId
+
+    async function readName() {
+      const service = await connectedServer.getPrimaryService(0x1800)
+      const characteristic = await service.getCharacteristic(0x2A00)
+      const value = await characteristic.readValue()
+      return new TextDecoder().decode(value).replace(/\0+$/g, '').trim()
+    }
+
+    try {
+      // 名称是辅助信息，不能因模块不响应而一直阻塞连接流程。
+      const name = await Promise.race([
+        readName(),
+        new Promise(resolve => timeoutId = setTimeout(resolve, 2000)),
+      ])
+      if (name && device.value === selectedDevice && server.value === connectedServer && selectedDevice.gatt.connected)
+        deviceName.value = name
+    }
+    catch {
+      // 部分设备或平台不开放 GAP 名称；保持原名称，继续初始化透传连接。
+    }
+    finally {
+      clearTimeout(timeoutId)
+    }
+  }
+
+  /**
    * 将已选设备连接到指定 GATT 串口服务并初始化收发特征
    * @param {object} type 预设或自定义 GATT 配置
    * @returns {Promise<void>} GATT 通道可收发后解决的 Promise
@@ -137,12 +171,17 @@ export function useBle(options = {}) {
     try {
       connecting.value = true
       connected.value = false
+      deviceName.value = device.value.name
       await cleanupCharacteristicNotifications()
       writeCharacteristic.value = undefined
       device.value.removeEventListener('gattserverdisconnected', onDisconnected)
       server.value = await device.value.gatt.connect()
       device.value.addEventListener('gattserverdisconnected', onDisconnected)
       await initializeGattCharacteristics(profile)
+      const connectedServer = server.value
+      await refreshDeviceName()
+      if (!device.value.gatt.connected || server.value !== connectedServer)
+        throw new Error('读取设备名称期间蓝牙连接已断开')
       connected.value = true
 
       try {
@@ -151,7 +190,7 @@ export function useBle(options = {}) {
           const deviceInfo = createDeviceInfo(
             'bluetooth',
             device.value.id,
-            device.value.name || 'Bluetooth Device',
+            deviceName.value || 'Bluetooth Device',
             {
               deviceId: device.value.id,
               gatt: device.value.gatt?.connected || false,

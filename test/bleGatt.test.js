@@ -56,6 +56,7 @@ describe('ble GATT 配置', () => {
   it('为预设配置使用服务过滤器', () => {
     expect(createGattRequestOptions({ service: 0xFFE0 })).toEqual({
       filters: [{ services: [0xFFE0] }],
+      optionalServices: [0x1800],
     })
   })
 
@@ -63,7 +64,7 @@ describe('ble GATT 配置', () => {
     const service = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
     expect(createGattRequestOptions({ custom: true, service })).toEqual({
       acceptAllDevices: true,
-      optionalServices: [service],
+      optionalServices: [service, 0x1800],
     })
   })
 })

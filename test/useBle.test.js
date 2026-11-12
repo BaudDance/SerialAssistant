@@ -1,5 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useBle } from '../src/composables/useBle'
+
+const recordCache = vi.hoisted(() => ({
+  currentSessionId: { value: null },
+  createDeviceInfo: vi.fn((type, id, name) => ({ type, id, name })),
+  updateCurrentSessionDevice: vi.fn(),
+}))
 
 vi.mock('@vueuse/core', () => ({
   useSupported: () => ({ value: true }),
@@ -13,12 +19,16 @@ vi.mock('@/composables/useNprogress', () => ({
 }))
 
 vi.mock('@/composables/useRecordCache', () => ({
-  useRecordCache: () => ({
-    currentSessionId: { value: null },
-    createDeviceInfo: vi.fn(),
-    updateCurrentSessionDevice: vi.fn(),
-  }),
+  useRecordCache: () => recordCache,
 }))
+
+function nameValue(name) {
+  const bytes = new TextEncoder().encode(name)
+  // 保留前后无关字节，确保只解码 DataView 所指向的范围。
+  const buffer = new Uint8Array(bytes.length + 2)
+  buffer.set(bytes, 1)
+  return new DataView(buffer.buffer, 1, bytes.length)
+}
 
 const CUSTOM_PROFILE = {
   custom: true,
@@ -56,8 +66,14 @@ function createGattMocks({ write = true, writeWithoutResponse = true, notify = t
   const service = {
     getCharacteristic: vi.fn(async uuid => uuid === 0xFFE1 ? writeCharacteristic : notifyCharacteristic),
   }
+  const nameCharacteristic = {
+    readValue: vi.fn().mockResolvedValue(nameValue('测试蓝牙设备')),
+  }
+  const gapService = {
+    getCharacteristic: vi.fn().mockResolvedValue(nameCharacteristic),
+  }
   const server = {
-    getPrimaryService: vi.fn().mockResolvedValue(service),
+    getPrimaryService: vi.fn(async uuid => uuid === 0x1800 ? gapService : service),
   }
   const gatt = {
     connected: false,
@@ -85,6 +101,8 @@ function createGattMocks({ write = true, writeWithoutResponse = true, notify = t
     device,
     deviceListeners,
     gatt,
+    gapService,
+    nameCharacteristic,
     notifyCharacteristic,
     server,
     service,
@@ -112,7 +130,12 @@ function installBluetoothMock(device) {
 describe('useBle GATT 连接', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    recordCache.currentSessionId.value = null
     delete window.term
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('使用自定义服务授权请求设备并完成收发', async () => {
@@ -124,7 +147,7 @@ describe('useBle GATT 连接', () => {
     await expect(ble.requestDevice(CUSTOM_PROFILE)).resolves.toBe(mocks.device)
     expect(bluetooth.requestDevice).toHaveBeenCalledWith({
       acceptAllDevices: true,
-      optionalServices: [0xFFE0],
+      optionalServices: [0xFFE0, 0x1800],
     })
 
     await ble.connectDevice(CUSTOM_PROFILE)
@@ -207,5 +230,135 @@ describe('useBle GATT 连接', () => {
     expect(ble.connected.value).toBe(false)
     expect(mocks.notifyCharacteristic.removeEventListener).toHaveBeenCalledOnce()
     expect(mocks.notifyCharacteristic.stopNotifications).not.toHaveBeenCalled()
+  })
+
+  it('同一设备改名后重新选择或直接重连均刷新显示和会话名称', async () => {
+    const mocks = createGattMocks()
+    mocks.device.name = '233'
+    mocks.nameCharacteristic.readValue.mockResolvedValue(nameValue('233'))
+    installBluetoothMock(mocks.device)
+    recordCache.currentSessionId.value = 'session-1'
+    const ble = useBle()
+
+    await ble.requestDevice(CUSTOM_PROFILE)
+    await ble.connectDevice(CUSTOM_PROFILE)
+    expect(ble.deviceName.value).toBe('233')
+
+    await ble.disconnectDevice()
+    mocks.nameCharacteristic.readValue.mockResolvedValue(nameValue('233_TEST'))
+    await ble.requestDevice(CUSTOM_PROFILE)
+    await ble.connectDevice(CUSTOM_PROFILE)
+    expect(ble.device.value).toBe(mocks.device)
+    expect(mocks.device.name).toBe('233')
+    expect(ble.deviceName.value).toBe('233_TEST')
+    expect(recordCache.updateCurrentSessionDevice).toHaveBeenLastCalledWith('session-1', {
+      type: 'bluetooth',
+      id: 'test-device',
+      name: '233_TEST',
+    })
+
+    await ble.disconnectDevice()
+    mocks.nameCharacteristic.readValue.mockResolvedValue(nameValue('改名后的模块\0'))
+    await ble.connectDevice(CUSTOM_PROFILE)
+    expect(ble.deviceName.value).toBe('改名后的模块')
+    expect(mocks.gapService.getCharacteristic).toHaveBeenCalledWith(0x2A00)
+    expect(mocks.nameCharacteristic.readValue).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['服务不可用', '特征不可用', '读取失败', '空名称'])('%s 时回退到浏览器名称且仍可收发', async (failure) => {
+    const mocks = createGattMocks()
+    if (failure === '服务不可用') {
+      mocks.server.getPrimaryService.mockImplementation(async (uuid) => {
+        if (uuid === 0x1800)
+          throw new Error('GAP service unavailable')
+        return mocks.service
+      })
+    }
+    else if (failure === '特征不可用') {
+      mocks.gapService.getCharacteristic.mockRejectedValue(new Error('Device Name unavailable'))
+    }
+    else if (failure === '读取失败') {
+      mocks.nameCharacteristic.readValue.mockRejectedValue(new Error('Read denied'))
+    }
+    else {
+      mocks.nameCharacteristic.readValue.mockResolvedValue(nameValue(' \0'))
+    }
+    installBluetoothMock(mocks.device)
+    const onReadFrame = vi.fn()
+    const ble = useBle({ onReadFrame })
+    await ble.requestDevice(CUSTOM_PROFILE)
+    await ble.connectDevice(CUSTOM_PROFILE)
+
+    expect(ble.connected.value).toBe(true)
+    expect(ble.deviceName.value).toBe(mocks.device.name)
+    await ble.sendHex(Uint8Array.of(0x42))
+    expect(mocks.writeCharacteristic.writeValueWithoutResponse).toHaveBeenCalledOnce()
+    mocks.characteristicListeners.get('characteristicvaluechanged')({
+      target: { value: new DataView(Uint8Array.of(0x43).buffer) },
+    })
+    expect(onReadFrame).toHaveBeenCalledWith(Uint8Array.of(0x43))
+  })
+
+  it('切换到不支持名称读取的设备时不沿用上一台的 GATT 名称', async () => {
+    const first = createGattMocks()
+    first.nameCharacteristic.readValue.mockResolvedValue(nameValue('第一台的新名称'))
+    const second = createGattMocks()
+    second.device.id = 'second-device'
+    second.device.name = '第二台'
+    second.nameCharacteristic.readValue.mockRejectedValue(new Error('Read denied'))
+    const bluetooth = installBluetoothMock(first.device)
+    const ble = useBle()
+    await ble.requestDevice(CUSTOM_PROFILE)
+    await ble.connectDevice(CUSTOM_PROFILE)
+    expect(ble.deviceName.value).toBe('第一台的新名称')
+    await ble.disconnectDevice()
+
+    bluetooth.requestDevice.mockResolvedValue(second.device)
+    await ble.requestDevice(CUSTOM_PROFILE)
+    expect(ble.deviceName.value).toBe('第二台')
+    await ble.connectDevice(CUSTOM_PROFILE)
+    expect(ble.deviceName.value).toBe('第二台')
+  })
+
+  it('名称读取超时仍能连接，迟到结果不会覆盖名称', async () => {
+    vi.useFakeTimers()
+    const mocks = createGattMocks()
+    let resolveName
+    mocks.nameCharacteristic.readValue.mockReturnValue(new Promise(resolve => resolveName = resolve))
+    installBluetoothMock(mocks.device)
+    const ble = useBle()
+    await ble.requestDevice(CUSTOM_PROFILE)
+    const connection = ble.connectDevice(CUSTOM_PROFILE)
+    await vi.advanceTimersByTimeAsync(2000)
+    await connection
+    expect(ble.connected.value).toBe(true)
+    expect(ble.deviceName.value).toBe(mocks.device.name)
+
+    resolveName(nameValue('迟到的新名称'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ble.deviceName.value).toBe(mocks.device.name)
+  })
+
+  it('读取名称期间设备断开时不恢复为已连接状态', async () => {
+    const mocks = createGattMocks()
+    let resolveName
+    let startedReading
+    const reading = new Promise(resolve => startedReading = resolve)
+    mocks.nameCharacteristic.readValue.mockImplementation(() => {
+      startedReading()
+      return new Promise(resolve => resolveName = resolve)
+    })
+    installBluetoothMock(mocks.device)
+    const ble = useBle()
+    await ble.requestDevice(CUSTOM_PROFILE)
+    const connection = ble.connectDevice(CUSTOM_PROFILE)
+    const rejected = expect(connection).rejects.toThrow('蓝牙连接已断开')
+    await reading
+    mocks.gatt.connected = false
+    await mocks.deviceListeners.get('gattserverdisconnected')({ target: mocks.device })
+    resolveName(nameValue('断开后的名称'))
+    await rejected
+    expect(ble.connected.value).toBe(false)
+    expect(ble.deviceName.value).toBe(mocks.device.name)
   })
 })

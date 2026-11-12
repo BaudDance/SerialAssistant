@@ -78,15 +78,17 @@ export function validateGattProfile(profile) {
  * @returns {RequestDeviceOptions} Web Bluetooth 设备选择参数
  */
 export function createGattRequestOptions(profile) {
+  // GAP 仅作为可选服务授权，避免过滤掉未广播该服务的透传模块。
   if (profile.custom) {
     return {
       acceptAllDevices: true,
-      optionalServices: [profile.service],
+      optionalServices: [...new Set([profile.service, 0x1800])],
     }
   }
 
   return {
     filters: [{ services: [profile.service] }],
+    optionalServices: [0x1800],
   }
 }
 
