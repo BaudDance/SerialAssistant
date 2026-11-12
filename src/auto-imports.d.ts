@@ -78,6 +78,7 @@ declare global {
   const normalizeFontFamilies: typeof import('./composables/useLocalFonts/index.js')['normalizeFontFamilies']
   const normalizeGattProfile: typeof import('./utils/bleGatt.js')['normalizeGattProfile']
   const normalizeGattUuid: typeof import('./utils/bleGatt.js')['normalizeGattUuid']
+  const normalizeQuickInputIds: typeof import('./utils/quickInputIds.js')['normalizeQuickInputIds']
   const normalizeSerialDataFontFamily: typeof import('./utils/serialDataFont.js')['normalizeSerialDataFontFamily']
   const onActivated: typeof import('vue')['onActivated']
   const onBeforeMount: typeof import('vue')['onBeforeMount']
@@ -415,6 +416,7 @@ declare module 'vue' {
     readonly normalizeFontFamilies: UnwrapRef<typeof import('./composables/useLocalFonts/index.js')['normalizeFontFamilies']>
     readonly normalizeGattProfile: UnwrapRef<typeof import('./utils/bleGatt.js')['normalizeGattProfile']>
     readonly normalizeGattUuid: UnwrapRef<typeof import('./utils/bleGatt.js')['normalizeGattUuid']>
+    readonly normalizeQuickInputIds: UnwrapRef<typeof import('./utils/quickInputIds.js')['normalizeQuickInputIds']>
     readonly normalizeSerialDataFontFamily: UnwrapRef<typeof import('./utils/serialDataFont.js')['normalizeSerialDataFontFamily']>
     readonly onActivated: UnwrapRef<typeof import('vue')['onActivated']>
     readonly onBeforeMount: UnwrapRef<typeof import('vue')['onBeforeMount']>

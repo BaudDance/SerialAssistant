@@ -1,6 +1,6 @@
 <script setup>
 import { useLocalStorage } from '@vueuse/core'
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import draggable from 'vuedraggable'
 import {
@@ -32,6 +32,8 @@ import {
 } from '@/components/ui/tooltip'
 import { useSendStore } from '@/store/useSendStore'
 import { useSerialStore } from '@/store/useSerialStore'
+import { normalizeQuickInputIds } from '@/utils/quickInputIds'
+import { generateUUID } from '@/utils/uuid'
 
 const { send, sendData } = useSendStore()
 const { sendType } = useSerialStore()
@@ -59,22 +61,22 @@ const showRemarks = useLocalStorage('quickInputs:showRemarks', ref(true), {
 
 // 默认快捷输入数据
 const defaultQuickInputs = [
-  { id: useId(), enabled: true, content: 'AT+RST', remark: '重启模块', index: 1, delay: 1000, isHex: false, showRemarkEdit: false },
-  { id: useId(), enabled: true, content: 'AT+GMR', remark: '查询版本信息', index: 2, delay: 1000, isHex: false, showRemarkEdit: false },
-  { id: useId(), enabled: true, content: 'AT+CWLAP', remark: '扫描WiFi热点', index: 3, delay: 1000, isHex: false, showRemarkEdit: false },
-  { id: useId(), enabled: false, content: '01 02 03 04', remark: 'HEX测试数据', index: 4, delay: 1000, isHex: true, showRemarkEdit: false },
-  { id: useId(), enabled: false, content: 'AT+CWJAP="SSID","PASSWORD"', remark: '连接WiFi网络', index: 5, delay: 1000, isHex: false, showRemarkEdit: false },
+  { id: generateUUID(), enabled: true, content: 'AT+RST', remark: '重启模块', index: 1, delay: 1000, isHex: false, showRemarkEdit: false },
+  { id: generateUUID(), enabled: true, content: 'AT+GMR', remark: '查询版本信息', index: 2, delay: 1000, isHex: false, showRemarkEdit: false },
+  { id: generateUUID(), enabled: true, content: 'AT+CWLAP', remark: '扫描WiFi热点', index: 3, delay: 1000, isHex: false, showRemarkEdit: false },
+  { id: generateUUID(), enabled: false, content: '01 02 03 04', remark: 'HEX测试数据', index: 4, delay: 1000, isHex: true, showRemarkEdit: false },
+  { id: generateUUID(), enabled: false, content: 'AT+CWJAP="SSID","PASSWORD"', remark: '连接WiFi网络', index: 5, delay: 1000, isHex: false, showRemarkEdit: false },
 ]
-
-console.log('useId:', defaultQuickInputs)
 
 // 使用本地存储保存快捷输入数据
 const quickInputs = useLocalStorage('quickInputs', defaultQuickInputs)
+// 首次渲染前迁移旧 ID，同时与默认配置解除对象共享，避免编辑污染重置数据。
+quickInputs.value = normalizeQuickInputIds(quickInputs.value)
 
 // 新增一行
 function addRow() {
   quickInputs.value.push({
-    id: useId(),
+    id: generateUUID(),
     enabled: false,
     content: '',
     index: quickInputs.value.length + 1,
@@ -165,7 +167,7 @@ function importConfig() {
         try {
           const data = JSON.parse(e.target.result)
           if (Array.isArray(data)) {
-            quickInputs.value = data
+            quickInputs.value = normalizeQuickInputIds(data)
             updateIndexes()
           }
           else {
