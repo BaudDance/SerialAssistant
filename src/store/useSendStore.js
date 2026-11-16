@@ -1,5 +1,5 @@
 import { createGlobalState, useMagicKeys } from '@vueuse/core'
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { dialogKeys, useDialog } from '@/components/Dialog/composable'
 import { useCheckDigit } from '@/composables/useCheckDigit/useCheckDigit'
@@ -17,6 +17,7 @@ import {
   LARGE_FILE_WARNING_SIZE,
 } from '@/utils/filePayload'
 import { getOS } from '@/utils/os'
+import { quickInputContentError } from '@/utils/quickInputConfig'
 
 export const useSendStore = createGlobalState(() => {
   const { sendHex: serialSendHex } = inject('serial')
@@ -29,7 +30,7 @@ export const useSendStore = createGlobalState(() => {
     getRecentWriteRecordSummaries,
   } = useRecordStore()
   const { open: openDialog } = useDialog()
-  const { lineEnding, deviceType, sendHexInputMode } = useSettingStore()
+  const { lineEnding, lineEndingMode, deviceType } = useSettingStore()
   const { sendType } = useSerialStore()
   const { checkAlgorithm, checkAlgorithms } = useCheckDigit()
 
@@ -49,11 +50,15 @@ export const useSendStore = createGlobalState(() => {
   const textDraftBeforeFile = ref('')
   const fileSendProgress = ref(0)
   const isFileSending = ref(false)
+  const isQuickSending = ref(false)
+  const isSending = ref(false)
   const historyDraftSnapshot = ref(null)
   const historyIndex = ref(-1) // -1表示当前输入，0及以上表示历史记录索引
 
   const hasSelectedFile = computed(() => !!selectedFilePayload.value)
   const canSend = computed(() => {
+    if (isQuickSending.value || isSending.value)
+      return false
     if (hasSelectedFile.value)
       return deviceType.value === 'serial' && !isFileSending.value && !isAutoSending.value
     return sendData.value.length > 0 && !isAutoSending.value
@@ -178,20 +183,83 @@ export const useSendStore = createGlobalState(() => {
   }
 
   async function send() {
-    if (selectedFilePayload.value) {
-      await sendFile()
+    if (isQuickSending.value || isSending.value)
       return
+    isSending.value = true
+    try {
+      if (selectedFilePayload.value) {
+        await sendFile()
+        return
+      }
+
+      const data = sendBuffer.value
+      const display = sendType.value
+      await sendHex(data)
+      await addRecord({ type: 'write', data, time: new Date(), display })
+      await refreshSendHistory()
+    }
+    finally {
+      isSending.value = false
+    }
+  }
+
+  // 直接构造发送数据，不切换主输入框状态，也不触碰已选择的文件。
+  async function sendQuickInput(item) {
+    if (item.fillOnly)
+      throw new Error('此命令需要补充参数，请先填入发送框')
+    if (item.transport === 'serial' && deviceType.value !== 'serial')
+      throw new Error('此命令仅支持 UART 串口，请先切换到串口通道')
+    if (isQuickSending.value || isSending.value || isFileSending.value || isAutoSending.value)
+      throw new Error('其他发送正在进行，请稍后再试')
+    const error = quickInputContentError(item)
+    if (error)
+      throw new Error(error)
+
+    let data
+    if (item.isHex) {
+      data = hexStringToBuffer(item.content.replace(/\s/g, ''))
+      const algorithm = checkAlgorithms.value.find(entry => entry.name === checkAlgorithm.value)
+      if (algorithm)
+        data = Uint8Array.from([...data, ...algorithm.algorithm(data)])
+    }
+    else {
+      const endings = { none: '', LF: '\n', CR: '\r', CRLF: '\r\n' }
+      const ending = Object.hasOwn(endings, item.lineEnding) ? endings[item.lineEnding] : (lineEnding.value || '')
+      data = stringToBuffer(item.content + ending)
     }
 
-    const data = sendBuffer.value
-    await sendHex(data)
-    await addRecord({
-      type: 'write',
-      data,
-      time: new Date(),
-      display: sendType.value,
-    })
-    await refreshSendHistory()
+    isQuickSending.value = true
+    try {
+      await sendHex(data)
+      try {
+        await addRecord({ type: 'write', data, time: new Date(), display: item.isHex ? 'hex' : 'ascii' })
+        await refreshSendHistory()
+      }
+      catch (error) {
+        console.error('保存快捷发送记录失败:', error)
+        toast.error('命令发送成功，但记录保存失败')
+      }
+    }
+    finally {
+      isQuickSending.value = false
+    }
+  }
+
+  async function fillQuickInput(item) {
+    if (item.transport === 'serial' && deviceType.value !== 'serial')
+      throw new Error('此命令仅支持 UART 串口，请先切换到串口通道')
+    if (isSending.value || isFileSending.value || isAutoSending.value || isQuickSending.value)
+      throw new Error('请先停止当前发送')
+    selectedFilePayload.value = null
+    textDraftBeforeFile.value = ''
+    fileSendProgress.value = 0
+    resetHistoryIndex()
+    sendType.value = item.isHex ? 'hex' : 'ascii'
+    if (!item.isHex && ['none', 'LF', 'CR', 'CRLF'].includes(item.lineEnding))
+      lineEndingMode.value = item.lineEnding === 'none' ? '无' : item.lineEnding
+    // 等待格式切换的 watcher 完成，避免把新填入的 HEX 再编码一次。
+    await nextTick()
+    sendData.value = item.content
   }
 
   async function selectFile(file) {
@@ -281,6 +349,8 @@ export const useSendStore = createGlobalState(() => {
   const keys = useMagicKeys({
     passive: false,
     onEventFired(e) {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]') || e.isComposing || e.keyCode === 229)
+        return
       if (e.ctrlKey && e.key === 's' && e.type === 'keydown')
         e.preventDefault()
       if (e.metaKey && e.key === 's' && e.type === 'keydown')
@@ -301,7 +371,7 @@ export const useSendStore = createGlobalState(() => {
 
   if (shiftEnter) {
     watch(shiftEnter, (v) => {
-      if (v) {
+      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         console.log('shift+Enter have been pressed')
         send()
       }
@@ -310,7 +380,7 @@ export const useSendStore = createGlobalState(() => {
 
   if (saveKey) {
     watch(saveKey, (v) => {
-      if (v) {
+      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         console.log('Ctrl + S have been pressed')
         reformat()
       }
@@ -319,7 +389,7 @@ export const useSendStore = createGlobalState(() => {
 
   if (up) {
     watch(up, (v) => {
-      if (v) {
+      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         console.log('Up have been pressed')
         navigateHistory('up')
       }
@@ -327,7 +397,7 @@ export const useSendStore = createGlobalState(() => {
   }
   if (down) {
     watch(down, (v) => {
-      if (v) {
+      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
         console.log('Down have been pressed')
         navigateHistory('down')
       }
@@ -513,6 +583,8 @@ export const useSendStore = createGlobalState(() => {
   return {
     isAutoSending,
     isFileSending,
+    isQuickSending,
+    isSending,
     fileSendProgress,
     selectedFilePayload,
     hasSelectedFile,
@@ -523,6 +595,8 @@ export const useSendStore = createGlobalState(() => {
     onInput,
     sendBuffer,
     send,
+    sendQuickInput,
+    fillQuickInput,
     selectFile,
     removeSelectedFile,
     openSelectedFilePreview,

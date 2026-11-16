@@ -112,6 +112,7 @@ declare module 'vue' {
     PopoverContent: typeof import('./components/ui/popover/PopoverContent.vue')['default']
     PopoverTrigger: typeof import('./components/ui/popover/PopoverTrigger.vue')['default']
     Provider: typeof import('./components/Dialog/Provider.vue')['default']
+    QuickInputDock: typeof import('./components/QuickInputPanel/QuickInputDock.vue')['default']
     QuickInputPanel: typeof import('./components/QuickInputPanel/QuickInputPanel.vue')['default']
     RecordList: typeof import('./components/RecordPanel/RecordList.vue')['default']
     RecordPanel: typeof import('./components/RecordPanel/RecordPanel.vue')['default']

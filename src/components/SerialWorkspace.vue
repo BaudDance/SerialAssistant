@@ -3,6 +3,7 @@ import { defineAsyncComponent, onBeforeUnmount, provide, ref, watch } from 'vue'
 import ActivityBar from '@/components/ActivityBar/ActivityBar.vue'
 import ControlPanel from '@/components/ControlPanel/ControlPanel.vue'
 import PlotterPanel from '@/components/PlotterPanel/PlotterPanel.vue'
+import QuickInputDock from '@/components/QuickInputPanel/QuickInputDock.vue'
 import RecordPanel from '@/components/RecordPanel/RecordPanel.vue'
 import SendPanel from '@/components/SendPanel/SendPanel.vue'
 import DeviceSetting from '@/components/SettingPanel/DeviceSetting.vue'
@@ -179,7 +180,7 @@ if (typeof window !== 'undefined') {
         class="rounded-l-lg rounded-r-none border bg-sidebar"
       />
 
-      <div class="w-full h-full flex flex-col">
+      <div class="min-w-0 h-full flex flex-1 flex-col">
         <TopBar
           class="bg-sidebar"
           :class="[showFullScreen ? 'border-b' : 'border-t']"
@@ -218,13 +219,10 @@ if (typeof window !== 'undefined') {
 
         <StatusBar class="bg-sidebar border-r border-b border-t" />
       </div>
-      <div
+      <QuickInputDock
         v-if="showQuickInputPanel && !showTerminalMode"
-        class="h-full bg-sidebar max-w-150 w-full border-l"
         :class="[showFullScreen ? '' : 'rounded-r-lg border']"
-      >
-        <QuickInputPanel />
-      </div>
+      />
     </div>
   </div>
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useSendStore } from '../src/store/useSendStore.js'
+import { useSettingStore } from '../src/store/useSettingStore.js'
 
 const mockSerialSendHex = vi.hoisted(() => vi.fn())
 const mockBleSendHex = vi.hoisted(() => vi.fn())
@@ -41,10 +42,10 @@ vi.mock('@/composables/useCheckDigit/useCheckDigit', () => ({
 vi.mock('@/composables/useDataCode/useDataCode', () => ({
   useDataCode: () => ({
     decStringToBuffer: vi.fn(),
-    hexStringToBuffer: vi.fn(),
-    stringToBuffer: vi.fn(),
-    stringToHexString: vi.fn(),
-    isHexString: vi.fn(),
+    hexStringToBuffer: vi.fn(value => Uint8Array.from(value.match(/.{2}/g).map(byte => Number.parseInt(byte, 16)))),
+    stringToBuffer: vi.fn(value => new TextEncoder().encode(value)),
+    stringToHexString: vi.fn(value => Array.from(new TextEncoder().encode(value), byte => byte.toString(16).padStart(2, '0')).join('')),
+    isHexString: vi.fn(value => /^[\da-f]+$/i.test(value)),
     bufferToHexFormat: vi.fn(data => Array.from(data).map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ')),
   }),
 }))
@@ -64,11 +65,12 @@ vi.mock('@/store/useSerialStore', () => ({
 }))
 
 vi.mock('@/store/useSettingStore', () => ({
-  useSettingStore: () => ({
+  useSettingStore: vi.fn(() => ({
     lineEnding: ref('\r\n'),
+    lineEndingMode: ref('CRLF'),
     deviceType: ref('serial'),
     sendHexInputMode: ref('space'),
-  }),
+  })),
 }))
 
 describe('useSendStore - 历史导航功能', () => {
@@ -440,6 +442,112 @@ describe('useSendStore - 历史导航功能', () => {
       expect(store.historyIndex?.value).toBe(-1)
       expect(store.selectedFilePayload.value).toBeNull()
       expect(store.sendData.value).toBe('AT')
+    })
+  })
+
+  describe('快捷命令发送', () => {
+    it('uART 限制与参数模板在发送入口生效，BLE 通道也不允许填入串口命令', async () => {
+      const settings = useSettingStore.mock.results.at(-1).value
+      settings.deviceType.value = 'ble'
+      await expect(store.sendQuickInput({ content: 'AT', transport: 'serial' })).rejects.toThrow('UART')
+      await expect(store.fillQuickInput({ content: 'AT', transport: 'serial' })).rejects.toThrow('UART')
+      settings.deviceType.value = 'serial'
+      await expect(store.sendQuickInput({ content: 'AT+NAME=', transport: 'serial', fillOnly: true })).rejects.toThrow('补充参数')
+      expect(mockSerialSendHex).not.toHaveBeenCalled()
+      expect(mockBleSendHex).not.toHaveBeenCalled()
+      expect(store.sendData.value).toBe('')
+      await store.fillQuickInput({ content: 'AT+NAME=', isHex: false, transport: 'serial', lineEnding: 'CRLF', fillOnly: true })
+      expect(store.sendData.value).toBe('AT+NAME=')
+      expect(settings.lineEndingMode.value).toBe('CRLF')
+    })
+
+    it('主发送尚未完成时，快捷发送和填入也不会打断它', async () => {
+      store.sendData.value = 'MAIN'
+      let finishWrite
+      mockSerialSendHex.mockImplementationOnce(() => new Promise(resolve => finishWrite = resolve))
+      const sending = store.send()
+      expect(store.isSending.value).toBe(true)
+      await expect(store.sendQuickInput({ content: 'AT' })).rejects.toThrow('其他发送')
+      await expect(store.fillQuickInput({ content: 'AT' })).rejects.toThrow('停止当前发送')
+      expect(store.sendData.value).toBe('MAIN')
+      finishWrite()
+      await sending
+      expect(store.isSending.value).toBe(false)
+      expect(mockSerialSendHex).toHaveBeenCalledTimes(1)
+    })
+
+    it('直接发送使用独立字节，保留主输入草稿和格式', async () => {
+      store.sendData.value = '尚未发送的草稿'
+      await store.sendQuickInput({ content: '01\n0a FF', isHex: true })
+      expect(Array.from(mockSerialSendHex.mock.calls[0][0])).toEqual([1, 10, 255])
+      expect(store.sendData.value).toBe('尚未发送的草稿')
+      expect(store.sendType.value).toBe('ascii')
+      expect(mockAddRecord).toHaveBeenCalledWith(expect.objectContaining({ display: 'hex' }))
+    })
+
+    it('已选文件时也只发快捷命令，不发送或移除文件', async () => {
+      await store.selectFile({ name: 'firmware.bin', size: 2, arrayBuffer: async () => new Uint8Array([9, 9]).buffer })
+      const payload = store.selectedFilePayload.value
+      await store.sendQuickInput({ content: 'AT', isHex: false, lineEnding: 'none' })
+      expect(new TextDecoder().decode(mockSerialSendHex.mock.calls[0][0])).toBe('AT')
+      expect(mockSerialSendHex).toHaveBeenCalledTimes(1)
+      expect(store.selectedFilePayload.value).toBe(payload)
+      expect(store.sendData.value).toBe('')
+    })
+
+    it('文本行尾可单条覆盖，跟随时使用当前设置，不更改主设置', async () => {
+      await store.sendQuickInput({ content: 'A', isHex: false, lineEnding: 'LF' })
+      await store.sendQuickInput({ content: 'B', isHex: false, lineEnding: 'inherit' })
+      await store.sendQuickInput({ content: 'C', isHex: false, lineEnding: 'none' })
+      expect(mockSerialSendHex.mock.calls.map(([data]) => new TextDecoder().decode(data))).toEqual(['A\n', 'B\r\n', 'C'])
+      expect(useSettingStore.mock.results.at(-1).value.lineEndingMode.value).toBe('CRLF')
+    })
+
+    it('hEX 沿用校验位设置', async () => {
+      store.checkAlgorithm.value = 'test'
+      store.checkAlgorithms.value = [{ name: 'test', algorithm: bytes => [bytes[0] + bytes[1]] }]
+      await store.sendQuickInput({ content: '01 02', isHex: true })
+      expect(Array.from(mockSerialSendHex.mock.calls[0][0])).toEqual([1, 2, 3])
+    })
+
+    it('发送中互斥，失败后释放状态并保留草稿', async () => {
+      store.sendData.value = 'draft'
+      let rejectWrite
+      mockSerialSendHex.mockImplementationOnce(() => new Promise((resolve, reject) => rejectWrite = reject))
+      const sending = store.sendQuickInput({ content: 'A', isHex: false })
+      expect(store.isQuickSending.value).toBe(true)
+      expect(store.canSend.value).toBe(false)
+      await expect(store.sendQuickInput({ content: 'B' })).rejects.toThrow('其他发送')
+      await expect(store.fillQuickInput({ content: 'C' })).rejects.toThrow('停止当前发送')
+      await store.send()
+      expect(mockSerialSendHex).toHaveBeenCalledTimes(1)
+      rejectWrite(new Error('disconnected'))
+      await expect(sending).rejects.toThrow('disconnected')
+      expect(store.isQuickSending.value).toBe(false)
+      expect(store.sendData.value).toBe('draft')
+      expect(mockAddRecord).not.toHaveBeenCalled()
+    })
+
+    it('错误 HEX 与自动/文件发送期间不会写设备', async () => {
+      await expect(store.sendQuickInput({ content: '0G', isHex: true })).rejects.toThrow('HEX')
+      store.isAutoSending.value = true
+      await expect(store.sendQuickInput({ content: 'AT' })).rejects.toThrow('其他发送')
+      store.isAutoSending.value = false
+      store.isFileSending.value = true
+      await expect(store.sendQuickInput({ content: 'AT' })).rejects.toThrow('其他发送')
+      expect(mockSerialSendHex).not.toHaveBeenCalled()
+    })
+
+    it('填入 HEX 不会再次被格式 watcher 转码，覆盖文件并重置历史导航', async () => {
+      store.sendData.value = 'old draft'
+      await store.selectFile({ name: 'file.bin', size: 1, arrayBuffer: async () => new Uint8Array([9]).buffer })
+      store.historyIndex.value = 2
+      await store.fillQuickInput({ content: '01 FF', isHex: true, lineEnding: 'inherit' })
+      expect(store.sendType.value).toBe('hex')
+      expect(store.sendData.value).toBe('01 FF')
+      expect(store.selectedFilePayload.value).toBeNull()
+      expect(store.historyIndex.value).toBe(-1)
+      expect(mockSerialSendHex).not.toHaveBeenCalled()
     })
   })
 })

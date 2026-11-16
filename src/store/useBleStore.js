@@ -6,7 +6,7 @@ export const CUSTOM_GATT_TYPE_NAME = '自定义 GATT'
 const bleTypes = ref([
   {
     name: '通用Ⅰ型',
-    description: '适用于DX-BT24等常见蓝牙串口透传模块',
+    description: '适用于DX-BT24、BD-BT26等常见蓝牙串口透传模块',
     service: 0xFFE0,
     writeCharacteristic: 0xFFE1,
     notifyCharacteristic: 0xFFE1,

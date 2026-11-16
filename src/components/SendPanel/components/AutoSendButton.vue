@@ -2,10 +2,10 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useSendStore } from '@/store/useSendStore'
 
-const { isAutoSending, isFileSending, selectedFilePayload, send } = useSendStore()
+const { isAutoSending, isFileSending, isQuickSending, selectedFilePayload, send } = useSendStore()
 
 const autoSendTime = ref(1000)
-const disabled = computed(() => !!selectedFilePayload.value || isFileSending.value)
+const disabled = computed(() => !!selectedFilePayload.value || isFileSending.value || isQuickSending.value)
 
 let timer = null
 

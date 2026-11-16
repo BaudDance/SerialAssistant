@@ -6,12 +6,15 @@
 // biome-ignore lint: disable
 export {}
 declare global {
+  const BD_BT26_PRESET_ID: typeof import('./utils/quickInputPresets.js')['BD_BT26_PRESET_ID']
   const BUILTIN_SERIAL_DATA_FONT_FAMILY: typeof import('./utils/serialDataFont.js')['BUILTIN_SERIAL_DATA_FONT_FAMILY']
   const DEFAULT_LAYOUT_CONFIG: typeof import('./composables/useLayout/index.js')['DEFAULT_LAYOUT_CONFIG']
   const EffectScope: typeof import('vue')['EffectScope']
   const FILE_RECORD_DISPLAY: typeof import('./utils/filePayload.js')['FILE_RECORD_DISPLAY']
   const FILE_SEND_CHUNK_SIZE: typeof import('./utils/filePayload.js')['FILE_SEND_CHUNK_SIZE']
   const LARGE_FILE_WARNING_SIZE: typeof import('./utils/filePayload.js')['LARGE_FILE_WARNING_SIZE']
+  const QUICK_INPUT_LINE_ENDINGS: typeof import('./utils/quickInputConfig.js')['QUICK_INPUT_LINE_ENDINGS']
+  const QUICK_INPUT_STORAGE_KEY: typeof import('./utils/quickInputConfig.js')['QUICK_INPUT_STORAGE_KEY']
   const SERIAL_BROWSER_SUPPORT_REASONS: typeof import('./utils/browserSupport.js')['SERIAL_BROWSER_SUPPORT_REASONS']
   const SERIAL_DATA_FONT_CSS_VARIABLE: typeof import('./composables/useSerialDataFont/index.js')['SERIAL_DATA_FONT_CSS_VARIABLE']
   const SYSTEM_SERIAL_DATA_FONT_FAMILY: typeof import('./utils/serialDataFont.js')['SYSTEM_SERIAL_DATA_FONT_FAMILY']
@@ -27,12 +30,14 @@ declare global {
   const controlledRef: typeof import('@vueuse/core')['controlledRef']
   const copyToUint8Array: typeof import('./utils/filePayload.js')['copyToUint8Array']
   const createApp: typeof import('vue')['createApp']
+  const createBdBt26QuickInputGroup: typeof import('./utils/quickInputPresets.js')['createBdBt26QuickInputGroup']
   const createEventHook: typeof import('@vueuse/core')['createEventHook']
   const createFileMeta: typeof import('./utils/filePayload.js')['createFileMeta']
   const createFilePayload: typeof import('./utils/filePayload.js')['createFilePayload']
   const createGattRequestOptions: typeof import('./utils/bleGatt.js')['createGattRequestOptions']
   const createGlobalState: typeof import('@vueuse/core')['createGlobalState']
   const createInjectionState: typeof import('@vueuse/core')['createInjectionState']
+  const createQuickInputConfig: typeof import('./utils/quickInputConfig.js')['createQuickInputConfig']
   const createReactiveFn: typeof import('@vueuse/core')['createReactiveFn']
   const createReusableTemplate: typeof import('@vueuse/core')['createReusableTemplate']
   const createSerialDataFontStack: typeof import('./utils/serialDataFont.js')['createSerialDataFontStack']
@@ -62,14 +67,17 @@ declare global {
   const ignorableWatch: typeof import('@vueuse/core')['ignorableWatch']
   const inject: typeof import('vue')['inject']
   const injectLocal: typeof import('@vueuse/core')['injectLocal']
+  const installQuickInputPresets: typeof import('./utils/quickInputPresets.js')['installQuickInputPresets']
   const isBuiltinSerialDataFont: typeof import('./utils/serialDataFont.js')['isBuiltinSerialDataFont']
   const isDefined: typeof import('@vueuse/core')['isDefined']
   const isHexString: typeof import('./composables/useDataCode/useDataCode.js')['isHexString']
   const isLikelyMobileDevice: typeof import('./utils/browserSupport.js')['isLikelyMobileDevice']
   const isProxy: typeof import('vue')['isProxy']
+  const isQuickInputEditingTarget: typeof import('./utils/quickInputConfig.js')['isQuickInputEditingTarget']
   const isReactive: typeof import('vue')['isReactive']
   const isReadonly: typeof import('vue')['isReadonly']
   const isRef: typeof import('vue')['isRef']
+  const isReservedQuickInputShortcut: typeof import('./utils/quickInputConfig.js')['isReservedQuickInputShortcut']
   const isSerialSecureContext: typeof import('./utils/browserSupport.js')['isSerialSecureContext']
   const listenNetworkStatus: typeof import('./utils/network.js')['listenNetworkStatus']
   const makeDestructurable: typeof import('@vueuse/core')['makeDestructurable']
@@ -78,7 +86,9 @@ declare global {
   const normalizeFontFamilies: typeof import('./composables/useLocalFonts/index.js')['normalizeFontFamilies']
   const normalizeGattProfile: typeof import('./utils/bleGatt.js')['normalizeGattProfile']
   const normalizeGattUuid: typeof import('./utils/bleGatt.js')['normalizeGattUuid']
+  const normalizeQuickInputConfig: typeof import('./utils/quickInputConfig.js')['normalizeQuickInputConfig']
   const normalizeQuickInputIds: typeof import('./utils/quickInputIds.js')['normalizeQuickInputIds']
+  const normalizeQuickInputShortcut: typeof import('./utils/quickInputConfig.js')['normalizeQuickInputShortcut']
   const normalizeSerialDataFontFamily: typeof import('./utils/serialDataFont.js')['normalizeSerialDataFontFamily']
   const onActivated: typeof import('vue')['onActivated']
   const onBeforeMount: typeof import('vue')['onBeforeMount']
@@ -102,6 +112,8 @@ declare global {
   const pausableWatch: typeof import('@vueuse/core')['pausableWatch']
   const provide: typeof import('vue')['provide']
   const provideLocal: typeof import('@vueuse/core')['provideLocal']
+  const quickInputContentError: typeof import('./utils/quickInputConfig.js')['quickInputContentError']
+  const quickInputShortcutFromEvent: typeof import('./utils/quickInputConfig.js')['quickInputShortcutFromEvent']
   const quoteFontFamily: typeof import('./utils/serialDataFont.js')['quoteFontFamily']
   const reactify: typeof import('@vueuse/core')['reactify']
   const reactifyObject: typeof import('@vueuse/core')['reactifyObject']
@@ -119,6 +131,7 @@ declare global {
   const resolveComponent: typeof import('vue')['resolveComponent']
   const resolveRef: typeof import('@vueuse/core')['resolveRef']
   const resolveUnref: typeof import('@vueuse/core')['resolveUnref']
+  const restoreBdBt26QuickInputPreset: typeof import('./utils/quickInputPresets.js')['restoreBdBt26QuickInputPreset']
   const shallowReactive: typeof import('vue')['shallowReactive']
   const shallowReadonly: typeof import('vue')['shallowReadonly']
   const shallowRef: typeof import('vue')['shallowRef']
@@ -344,12 +357,15 @@ import { UnwrapRef } from 'vue'
 declare module 'vue' {
   interface GlobalComponents {}
   interface ComponentCustomProperties {
+    readonly BD_BT26_PRESET_ID: UnwrapRef<typeof import('./utils/quickInputPresets.js')['BD_BT26_PRESET_ID']>
     readonly BUILTIN_SERIAL_DATA_FONT_FAMILY: UnwrapRef<typeof import('./utils/serialDataFont.js')['BUILTIN_SERIAL_DATA_FONT_FAMILY']>
     readonly DEFAULT_LAYOUT_CONFIG: UnwrapRef<typeof import('./composables/useLayout/index.js')['DEFAULT_LAYOUT_CONFIG']>
     readonly EffectScope: UnwrapRef<typeof import('vue')['EffectScope']>
     readonly FILE_RECORD_DISPLAY: UnwrapRef<typeof import('./utils/filePayload.js')['FILE_RECORD_DISPLAY']>
     readonly FILE_SEND_CHUNK_SIZE: UnwrapRef<typeof import('./utils/filePayload.js')['FILE_SEND_CHUNK_SIZE']>
     readonly LARGE_FILE_WARNING_SIZE: UnwrapRef<typeof import('./utils/filePayload.js')['LARGE_FILE_WARNING_SIZE']>
+    readonly QUICK_INPUT_LINE_ENDINGS: UnwrapRef<typeof import('./utils/quickInputConfig.js')['QUICK_INPUT_LINE_ENDINGS']>
+    readonly QUICK_INPUT_STORAGE_KEY: UnwrapRef<typeof import('./utils/quickInputConfig.js')['QUICK_INPUT_STORAGE_KEY']>
     readonly SERIAL_BROWSER_SUPPORT_REASONS: UnwrapRef<typeof import('./utils/browserSupport.js')['SERIAL_BROWSER_SUPPORT_REASONS']>
     readonly SERIAL_DATA_FONT_CSS_VARIABLE: UnwrapRef<typeof import('./composables/useSerialDataFont/index.js')['SERIAL_DATA_FONT_CSS_VARIABLE']>
     readonly SYSTEM_SERIAL_DATA_FONT_FAMILY: UnwrapRef<typeof import('./utils/serialDataFont.js')['SYSTEM_SERIAL_DATA_FONT_FAMILY']>
@@ -365,12 +381,14 @@ declare module 'vue' {
     readonly controlledRef: UnwrapRef<typeof import('@vueuse/core')['controlledRef']>
     readonly copyToUint8Array: UnwrapRef<typeof import('./utils/filePayload.js')['copyToUint8Array']>
     readonly createApp: UnwrapRef<typeof import('vue')['createApp']>
+    readonly createBdBt26QuickInputGroup: UnwrapRef<typeof import('./utils/quickInputPresets.js')['createBdBt26QuickInputGroup']>
     readonly createEventHook: UnwrapRef<typeof import('@vueuse/core')['createEventHook']>
     readonly createFileMeta: UnwrapRef<typeof import('./utils/filePayload.js')['createFileMeta']>
     readonly createFilePayload: UnwrapRef<typeof import('./utils/filePayload.js')['createFilePayload']>
     readonly createGattRequestOptions: UnwrapRef<typeof import('./utils/bleGatt.js')['createGattRequestOptions']>
     readonly createGlobalState: UnwrapRef<typeof import('@vueuse/core')['createGlobalState']>
     readonly createInjectionState: UnwrapRef<typeof import('@vueuse/core')['createInjectionState']>
+    readonly createQuickInputConfig: UnwrapRef<typeof import('./utils/quickInputConfig.js')['createQuickInputConfig']>
     readonly createReactiveFn: UnwrapRef<typeof import('@vueuse/core')['createReactiveFn']>
     readonly createReusableTemplate: UnwrapRef<typeof import('@vueuse/core')['createReusableTemplate']>
     readonly createSerialDataFontStack: UnwrapRef<typeof import('./utils/serialDataFont.js')['createSerialDataFontStack']>
@@ -400,14 +418,17 @@ declare module 'vue' {
     readonly ignorableWatch: UnwrapRef<typeof import('@vueuse/core')['ignorableWatch']>
     readonly inject: UnwrapRef<typeof import('vue')['inject']>
     readonly injectLocal: UnwrapRef<typeof import('@vueuse/core')['injectLocal']>
+    readonly installQuickInputPresets: UnwrapRef<typeof import('./utils/quickInputPresets.js')['installQuickInputPresets']>
     readonly isBuiltinSerialDataFont: UnwrapRef<typeof import('./utils/serialDataFont.js')['isBuiltinSerialDataFont']>
     readonly isDefined: UnwrapRef<typeof import('@vueuse/core')['isDefined']>
     readonly isHexString: UnwrapRef<typeof import('./composables/useDataCode/useDataCode.js')['isHexString']>
     readonly isLikelyMobileDevice: UnwrapRef<typeof import('./utils/browserSupport.js')['isLikelyMobileDevice']>
     readonly isProxy: UnwrapRef<typeof import('vue')['isProxy']>
+    readonly isQuickInputEditingTarget: UnwrapRef<typeof import('./utils/quickInputConfig.js')['isQuickInputEditingTarget']>
     readonly isReactive: UnwrapRef<typeof import('vue')['isReactive']>
     readonly isReadonly: UnwrapRef<typeof import('vue')['isReadonly']>
     readonly isRef: UnwrapRef<typeof import('vue')['isRef']>
+    readonly isReservedQuickInputShortcut: UnwrapRef<typeof import('./utils/quickInputConfig.js')['isReservedQuickInputShortcut']>
     readonly isSerialSecureContext: UnwrapRef<typeof import('./utils/browserSupport.js')['isSerialSecureContext']>
     readonly listenNetworkStatus: UnwrapRef<typeof import('./utils/network.js')['listenNetworkStatus']>
     readonly makeDestructurable: UnwrapRef<typeof import('@vueuse/core')['makeDestructurable']>
@@ -416,7 +437,9 @@ declare module 'vue' {
     readonly normalizeFontFamilies: UnwrapRef<typeof import('./composables/useLocalFonts/index.js')['normalizeFontFamilies']>
     readonly normalizeGattProfile: UnwrapRef<typeof import('./utils/bleGatt.js')['normalizeGattProfile']>
     readonly normalizeGattUuid: UnwrapRef<typeof import('./utils/bleGatt.js')['normalizeGattUuid']>
+    readonly normalizeQuickInputConfig: UnwrapRef<typeof import('./utils/quickInputConfig.js')['normalizeQuickInputConfig']>
     readonly normalizeQuickInputIds: UnwrapRef<typeof import('./utils/quickInputIds.js')['normalizeQuickInputIds']>
+    readonly normalizeQuickInputShortcut: UnwrapRef<typeof import('./utils/quickInputConfig.js')['normalizeQuickInputShortcut']>
     readonly normalizeSerialDataFontFamily: UnwrapRef<typeof import('./utils/serialDataFont.js')['normalizeSerialDataFontFamily']>
     readonly onActivated: UnwrapRef<typeof import('vue')['onActivated']>
     readonly onBeforeMount: UnwrapRef<typeof import('vue')['onBeforeMount']>
@@ -440,6 +463,8 @@ declare module 'vue' {
     readonly pausableWatch: UnwrapRef<typeof import('@vueuse/core')['pausableWatch']>
     readonly provide: UnwrapRef<typeof import('vue')['provide']>
     readonly provideLocal: UnwrapRef<typeof import('@vueuse/core')['provideLocal']>
+    readonly quickInputContentError: UnwrapRef<typeof import('./utils/quickInputConfig.js')['quickInputContentError']>
+    readonly quickInputShortcutFromEvent: UnwrapRef<typeof import('./utils/quickInputConfig.js')['quickInputShortcutFromEvent']>
     readonly quoteFontFamily: UnwrapRef<typeof import('./utils/serialDataFont.js')['quoteFontFamily']>
     readonly reactify: UnwrapRef<typeof import('@vueuse/core')['reactify']>
     readonly reactifyObject: UnwrapRef<typeof import('@vueuse/core')['reactifyObject']>
@@ -457,6 +482,7 @@ declare module 'vue' {
     readonly resolveComponent: UnwrapRef<typeof import('vue')['resolveComponent']>
     readonly resolveRef: UnwrapRef<typeof import('@vueuse/core')['resolveRef']>
     readonly resolveUnref: UnwrapRef<typeof import('@vueuse/core')['resolveUnref']>
+    readonly restoreBdBt26QuickInputPreset: UnwrapRef<typeof import('./utils/quickInputPresets.js')['restoreBdBt26QuickInputPreset']>
     readonly shallowReactive: UnwrapRef<typeof import('vue')['shallowReactive']>
     readonly shallowReadonly: UnwrapRef<typeof import('vue')['shallowReadonly']>
     readonly shallowRef: UnwrapRef<typeof import('vue')['shallowRef']>
