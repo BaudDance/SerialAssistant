@@ -1,4 +1,6 @@
 <script setup>
+import { ChevronDown } from 'lucide-vue-next'
+import { computed } from 'vue'
 import FilePayloadCard from '@/components/FilePayload/FilePayloadCard.vue'
 import {
   Tooltip,
@@ -6,11 +8,15 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { displayLineEnding } from '@/store/lineEndingFormat'
 import { useSendStore } from '@/store/useSendStore'
 import AutoSendButton from './components/AutoSendButton.vue'
 
 const {
   sendData,
+  draftLineEndingOptions,
+  draftSendLineEndingId,
+  draftAutoAppendLineEnding,
   onInput,
   send,
   sendType,
@@ -25,6 +31,8 @@ const {
   removeSelectedFile,
   openSelectedFilePreview,
 } = useSendStore()
+
+const draftLineEndingName = computed(() => draftLineEndingOptions.value.find(option => option.id === draftSendLineEndingId.value)?.name)
 </script>
 
 <template>
@@ -51,7 +59,29 @@ const {
       @input="onInput"
     />
 
-    <div class="p-3  flex justify-end space-x-2">
+    <div class="flex flex-wrap items-center justify-end gap-2 p-3">
+      <DropdownMenu v-if="!selectedFilePayload && sendType === 'ascii'">
+        <DropdownMenuTrigger as-child>
+          <Button variant="outline" size="sm" class="mr-auto min-w-0 max-w-full gap-1.5">
+            <span class="min-w-0 truncate">换行符 {{ draftLineEndingName }}</span>
+            <span class="shrink-0 text-muted-foreground">· {{ draftAutoAppendLineEnding ? '自动添加' : '不自动添加' }}</span>
+            <ChevronDown class="size-4 shrink-0 opacity-50" aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start">
+          <DropdownMenuLabel>换行符</DropdownMenuLabel>
+          <DropdownMenuRadioGroup v-model="draftSendLineEndingId">
+            <DropdownMenuRadioItem v-for="option in draftLineEndingOptions" :key="option.id" :value="option.id">
+              <span class="max-w-32 truncate">{{ option.name }}</span>
+              <code class="ml-auto max-w-32 truncate text-xs text-muted-foreground">{{ displayLineEnding(option.sequence) }}</code>
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuCheckboxItem v-model="draftAutoAppendLineEnding">
+            自动添加换行符
+          </DropdownMenuCheckboxItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <TooltipProvider v-if="!selectedFilePayload && sendType === 'hex'">
         <Tooltip>
           <TooltipTrigger>

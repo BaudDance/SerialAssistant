@@ -92,6 +92,8 @@ declare module 'vue' {
     HoverCardTrigger: typeof import('./components/ui/hover-card/HoverCardTrigger.vue')['default']
     Input: typeof import('./components/ui/input/Input.vue')['default']
     Label: typeof import('./components/ui/label/Label.vue')['default']
+    LineEndingSelect: typeof import('./components/LineEndingSelect.vue')['default']
+    LineEndingSettings: typeof import('./components/LineEndingSettings.vue')['default']
     Menu: typeof import('./components/SettingPanel/components/DeviceSetting/Menu.vue')['default']
     NavigationMenu: typeof import('./components/ui/navigation-menu/NavigationMenu.vue')['default']
     NavigationMenuContent: typeof import('./components/ui/navigation-menu/NavigationMenuContent.vue')['default']

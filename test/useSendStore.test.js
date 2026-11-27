@@ -1,5 +1,7 @@
+import { useMagicKeys } from '@vueuse/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
+import { useLineEndingStore } from '../src/store/useLineEndingStore.js'
 import { useSendStore } from '../src/store/useSendStore.js'
 import { useSettingStore } from '../src/store/useSettingStore.js'
 
@@ -14,12 +16,12 @@ const mockRecords = ref([])
 // Mock dependencies
 vi.mock('@vueuse/core', () => ({
   createGlobalState: fn => fn,
-  useMagicKeys: () => ({
+  useMagicKeys: vi.fn(() => ({
     'Enter': ref(false),
     'Ctrl+S': ref(false),
     'Up': ref(false),
     'Down': ref(false),
-  }),
+  })),
 }))
 
 vi.mock('vue', async () => {
@@ -41,6 +43,7 @@ vi.mock('@/composables/useCheckDigit/useCheckDigit', () => ({
 
 vi.mock('@/composables/useDataCode/useDataCode', () => ({
   useDataCode: () => ({
+    bufferToString: vi.fn(value => new TextDecoder().decode(value)),
     decStringToBuffer: vi.fn(),
     hexStringToBuffer: vi.fn(value => Uint8Array.from(value.match(/.{2}/g).map(byte => Number.parseInt(byte, 16)))),
     stringToBuffer: vi.fn(value => new TextEncoder().encode(value)),
@@ -66,11 +69,22 @@ vi.mock('@/store/useSerialStore', () => ({
 
 vi.mock('@/store/useSettingStore', () => ({
   useSettingStore: vi.fn(() => ({
-    lineEnding: ref('\r\n'),
-    lineEndingMode: ref('CRLF'),
     deviceType: ref('serial'),
     sendHexInputMode: ref('space'),
   })),
+}))
+
+vi.mock('@/store/useLineEndingStore', () => ({
+  useLineEndingStore: vi.fn(() => {
+    const lf = { id: 'LF', name: 'LF', sequence: '\n' }
+    const crlf = { id: 'CRLF', name: 'CRLF', sequence: '\r\n' }
+    return {
+      enabledLineEndings: ref([crlf, lf]),
+      sendLineEnding: ref(crlf),
+      sendLineEndingId: ref('CRLF'),
+      autoAppendLineEnding: ref(false),
+    }
+  }),
 }))
 
 describe('useSendStore - 历史导航功能', () => {
@@ -106,6 +120,53 @@ describe('useSendStore - 历史导航功能', () => {
     ]
 
     store = useSendStore()
+  })
+
+  describe('主发送的换行字节', () => {
+    it('默认只发送输入内容，正文换行发出 CRLF', async () => {
+      store.sendData.value = 'AT'
+      await store.send()
+      expect(new TextDecoder().decode(mockSerialSendHex.mock.lastCall[0])).toBe('AT')
+      store.sendData.value = 'AT\n'
+      await store.send()
+      expect(new TextDecoder().decode(mockSerialSendHex.mock.lastCall[0])).toBe('AT\r\n')
+    })
+
+    it('转换正文换行，保留连续换行，自动补尾只补缺少的行尾', async () => {
+      const settings = useLineEndingStore.mock.results.at(-1).value
+      settings.sendLineEnding.value = settings.enabledLineEndings.value[0]
+      store.sendData.value = 'AT\nAT\rAT\r\n'
+      await store.send()
+      settings.autoAppendLineEnding.value = true
+      store.sendData.value = 'AT\n\n'
+      await store.send()
+      store.sendData.value = 'AT'
+      await store.send()
+
+      expect(mockSerialSendHex.mock.calls.map(([data]) => new TextDecoder().decode(data)))
+        .toEqual(['AT\r\nAT\r\nAT\r\n', 'AT\r\n\r\n', 'AT\r\n'])
+    })
+  })
+
+  it('菜单项获得焦点时方向键不切换发送历史', async () => {
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    const item = document.createElement('button')
+    menu.append(item)
+    document.body.append(menu)
+
+    try {
+      item.focus()
+      store.sendData.value = '未发送的草稿'
+      const { Up: up } = useMagicKeys.mock.results.at(-1).value
+      up.value = true
+      await nextTick()
+      expect(store.sendData.value).toBe('未发送的草稿')
+      expect(store.historyIndex.value).toBe(-1)
+    }
+    finally {
+      menu.remove()
+    }
   })
 
   describe('historyIndex 状态管理', () => {
@@ -275,8 +336,7 @@ describe('useSendStore - 历史导航功能', () => {
       store.navigateHistory?.('up') // 到第二新记录
       store.navigateHistory?.('up') // 到最早记录
 
-      // 应该显示Hello记录（移除行结束符）
-      expect(store.sendData.value).toBe('Hello')
+      expect(store.sendData.value).toBe('Hello\r\n')
     })
   })
 
@@ -458,7 +518,9 @@ describe('useSendStore - 历史导航功能', () => {
       expect(store.sendData.value).toBe('')
       await store.fillQuickInput({ content: 'AT+NAME=', isHex: false, transport: 'serial', lineEnding: 'CRLF', fillOnly: true })
       expect(store.sendData.value).toBe('AT+NAME=')
-      expect(settings.lineEndingMode.value).toBe('CRLF')
+      expect(store.draftSendLineEndingId.value).toBe('CRLF')
+      expect(store.draftAutoAppendLineEnding.value).toBe(true)
+      expect(useLineEndingStore.mock.results.at(-1).value.autoAppendLineEnding.value).toBe(false)
     })
 
     it('主发送尚未完成时，快捷发送和填入也不会打断它', async () => {
@@ -496,11 +558,28 @@ describe('useSendStore - 历史导航功能', () => {
     })
 
     it('文本行尾可单条覆盖，跟随时使用当前设置，不更改主设置', async () => {
+      const settings = useLineEndingStore.mock.results.at(-1).value
+      settings.sendLineEnding.value = settings.enabledLineEndings.value[0]
+      settings.autoAppendLineEnding.value = true
       await store.sendQuickInput({ content: 'A', isHex: false, lineEnding: 'LF' })
       await store.sendQuickInput({ content: 'B', isHex: false, lineEnding: 'inherit' })
       await store.sendQuickInput({ content: 'C', isHex: false, lineEnding: 'none' })
       expect(mockSerialSendHex.mock.calls.map(([data]) => new TextDecoder().decode(data))).toEqual(['A\n', 'B\r\n', 'C'])
-      expect(useSettingStore.mock.results.at(-1).value.lineEndingMode.value).toBe('CRLF')
+      expect(settings.sendLineEnding.value.id).toBe('CRLF')
+    })
+
+    it('填入停用的固定行尾时草稿显示该选项，清空后恢复主发送偏好', async () => {
+      const settings = useLineEndingStore.mock.results.at(-1).value
+      await store.fillQuickInput({ content: 'AT=', isHex: false, lineEnding: 'CR', fillOnly: true })
+      const selected = store.draftLineEndingOptions.value.find(option => option.id === store.draftSendLineEndingId.value)
+      expect(selected.sequence).toBe('\r')
+      store.sendData.value += '1'
+      await store.send()
+      store.clear()
+      expect(store.draftSendLineEndingId.value).toBe('CRLF')
+      expect(store.draftAutoAppendLineEnding.value).toBe(false)
+      expect(settings.enabledLineEndings.value.some(option => option.id === 'CR')).toBe(false)
+      expect(new TextDecoder().decode(mockSerialSendHex.mock.lastCall[0])).toBe('AT=1\r')
     })
 
     it('hEX 沿用校验位设置', async () => {

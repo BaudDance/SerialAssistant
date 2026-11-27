@@ -5,8 +5,10 @@ import { Terminal } from '@xterm/xterm'
 import { Eraser } from 'lucide-vue-next'
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import LineEndingSelect from '@/components/LineEndingSelect.vue'
 import { useLayout } from '@/composables/useLayout'
 import { useSerialDataFont } from '@/composables/useSerialDataFont'
+import { useLineEndingStore } from '@/store/useLineEndingStore'
 import { useSettingStore } from '@/store/useSettingStore.js'
 import { normalizeTerminalInput, shouldCopySelection } from './terminalInput'
 import darkThemeJson from './theme/xterm/vscode/DarkModern.json'
@@ -16,7 +18,8 @@ import WelcomeToTerminal from './WelcomeToTerminal.vue'
 
 import '@xterm/xterm/css/xterm.css'
 
-const { deviceType, terminalEnter, serialDataFontFamily } = useSettingStore()
+const { deviceType, serialDataFontFamily } = useSettingStore()
+const { enabledLineEndings, terminalLineEnding, terminalLineEndingId } = useLineEndingStore()
 const { activeSerialDataFontStack, ensureSerialDataFontReady } = useSerialDataFont()
 const { showTerminalMode } = useLayout()
 const serial = inject('serial')
@@ -102,7 +105,7 @@ async function initTerminal() {
       return true
     })
     currentTerm.onData((word) => {
-      sendData(normalizeTerminalInput(word, terminalEnter.value))
+      sendData(normalizeTerminalInput(word, terminalLineEnding.value.sequence))
     })
     cleanupTerminalData = serial.onTerminalData?.(({ dataBuffer, batchId, generation }) => {
       if (term !== currentTerm || generation < terminalGeneration) {
@@ -261,7 +264,8 @@ defineExpose({
 
 <template>
   <div class="h-full w-full relative p-2 overflow-hidden flex flex-col">
-    <div class="shrink-0 flex justify-end pb-2">
+    <div class="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-2">
+      <LineEndingSelect v-model="terminalLineEndingId" label="回车发送" :options="enabledLineEndings" />
       <Button variant="outline" size="sm" class="cursor-pointer" :disabled="!terminalExists || clearingTerminal" @click="clearTerminal">
         <Eraser class="size-4" />
         清空终端

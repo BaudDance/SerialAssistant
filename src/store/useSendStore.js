@@ -18,6 +18,8 @@ import {
 } from '@/utils/filePayload'
 import { getOS } from '@/utils/os'
 import { quickInputContentError } from '@/utils/quickInputConfig'
+import { formatTextForSend, STANDARD_LINE_ENDINGS } from './lineEndingFormat'
+import { useLineEndingStore } from './useLineEndingStore'
 
 export const useSendStore = createGlobalState(() => {
   const { sendHex: serialSendHex } = inject('serial')
@@ -30,11 +32,13 @@ export const useSendStore = createGlobalState(() => {
     getRecentWriteRecordSummaries,
   } = useRecordStore()
   const { open: openDialog } = useDialog()
-  const { lineEnding, lineEndingMode, deviceType } = useSettingStore()
+  const { deviceType } = useSettingStore()
+  const { enabledLineEndings, sendLineEnding, sendLineEndingId, autoAppendLineEnding } = useLineEndingStore()
   const { sendType } = useSerialStore()
   const { checkAlgorithm, checkAlgorithms } = useCheckDigit()
 
   const {
+    bufferToString,
     decStringToBuffer,
     hexStringToBuffer,
     stringToBuffer,
@@ -46,6 +50,7 @@ export const useSendStore = createGlobalState(() => {
   const isAutoSending = ref(false)
 
   const sendData = ref('')
+  const draftLineEnding = ref(null)
   const selectedFilePayload = ref(null)
   const textDraftBeforeFile = ref('')
   const fileSendProgress = ref(0)
@@ -54,6 +59,41 @@ export const useSendStore = createGlobalState(() => {
   const isSending = ref(false)
   const historyDraftSnapshot = ref(null)
   const historyIndex = ref(-1) // -1表示当前输入，0及以上表示历史记录索引
+
+  const draftFormat = computed(() => {
+    const format = draftLineEnding.value?.format
+    if (!format)
+      return sendLineEnding.value
+    return enabledLineEndings.value.find(option => option.sequence === format.sequence) ?? format
+  })
+
+  const draftLineEndingOptions = computed(() => {
+    const enabled = enabledLineEndings.value
+    return enabled.some(option => option.id === draftFormat.value.id) ? enabled : [...enabled, draftFormat.value]
+  })
+
+  const draftSendLineEndingId = computed({
+    get: () => draftFormat.value.id,
+    set(id) {
+      if (!draftLineEnding.value) {
+        sendLineEndingId.value = id
+        return
+      }
+      const format = draftLineEndingOptions.value.find(option => option.id === id)
+      if (format)
+        draftLineEnding.value.format = format
+    },
+  })
+
+  const draftAutoAppendLineEnding = computed({
+    get: () => draftLineEnding.value?.autoAppend ?? autoAppendLineEnding.value,
+    set(value) {
+      if (draftLineEnding.value)
+        draftLineEnding.value.autoAppend = value
+      else
+        autoAppendLineEnding.value = value
+    },
+  })
 
   const hasSelectedFile = computed(() => !!selectedFilePayload.value)
   const canSend = computed(() => {
@@ -85,8 +125,7 @@ export const useSendStore = createGlobalState(() => {
       return hexStringToBuffer(sendData.value.replaceAll(' ', ''))
     }
     else if (sendType.value === 'ascii') {
-      console.log('ascii', stringToBuffer(sendData.value + lineEnding.value))
-      return stringToBuffer(sendData.value + lineEnding.value)
+      return stringToBuffer(formatTextForSend(sendData.value, draftFormat.value.sequence, draftAutoAppendLineEnding.value))
     }
     else {
       console.log('dec', decStringToBuffer(sendData.value.replaceAll(' ', '')))
@@ -223,9 +262,11 @@ export const useSendStore = createGlobalState(() => {
         data = Uint8Array.from([...data, ...algorithm.algorithm(data)])
     }
     else {
-      const endings = { none: '', LF: '\n', CR: '\r', CRLF: '\r\n' }
-      const ending = Object.hasOwn(endings, item.lineEnding) ? endings[item.lineEnding] : (lineEnding.value || '')
-      data = stringToBuffer(item.content + ending)
+      const endings = { none: '', ...STANDARD_LINE_ENDINGS }
+      const text = Object.hasOwn(endings, item.lineEnding)
+        ? item.content + endings[item.lineEnding]
+        : formatTextForSend(item.content, sendLineEnding.value.sequence, autoAppendLineEnding.value)
+      data = stringToBuffer(text)
     }
 
     isQuickSending.value = true
@@ -255,10 +296,22 @@ export const useSendStore = createGlobalState(() => {
     fileSendProgress.value = 0
     resetHistoryIndex()
     sendType.value = item.isHex ? 'hex' : 'ascii'
-    if (!item.isHex && ['none', 'LF', 'CR', 'CRLF'].includes(item.lineEnding))
-      lineEndingMode.value = item.lineEnding === 'none' ? '无' : item.lineEnding
     // 等待格式切换的 watcher 完成，避免把新填入的 HEX 再编码一次。
     await nextTick()
+    draftLineEnding.value = null
+    if (!item.isHex && item.lineEnding === 'none') {
+      draftLineEnding.value = { format: null, autoAppend: false }
+    }
+    else if (!item.isHex && Object.hasOwn(STANDARD_LINE_ENDINGS, item.lineEnding)) {
+      draftLineEnding.value = {
+        format: {
+          id: 'quick-input-line-ending',
+          name: item.lineEnding,
+          sequence: STANDARD_LINE_ENDINGS[item.lineEnding],
+        },
+        autoAppend: true,
+      }
+    }
     sendData.value = item.content
   }
 
@@ -326,6 +379,8 @@ export const useSendStore = createGlobalState(() => {
   function onInput() {
     // 当用户手动输入时，重置历史索引
     resetHistoryIndex()
+    if (!sendData.value)
+      draftLineEnding.value = null
 
     if (sendType.value === 'hex') {
       sendData.value = sendData.value
@@ -343,13 +398,19 @@ export const useSendStore = createGlobalState(() => {
       clearSelectedFilePayload()
       return
     }
+    draftLineEnding.value = null
     sendData.value = ''
+  }
+
+  function isSendShortcutBlocked() {
+    return document.querySelector('[role="dialog"], [role="alertdialog"]')
+      || document.activeElement?.closest('[role="menu"], [aria-haspopup="menu"]')
   }
 
   const keys = useMagicKeys({
     passive: false,
     onEventFired(e) {
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]') || e.isComposing || e.keyCode === 229)
+      if (isSendShortcutBlocked() || e.isComposing || e.keyCode === 229)
         return
       if (e.ctrlKey && e.key === 's' && e.type === 'keydown')
         e.preventDefault()
@@ -371,7 +432,7 @@ export const useSendStore = createGlobalState(() => {
 
   if (shiftEnter) {
     watch(shiftEnter, (v) => {
-      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (v && canSend.value && !isSendShortcutBlocked()) {
         console.log('shift+Enter have been pressed')
         send()
       }
@@ -380,7 +441,7 @@ export const useSendStore = createGlobalState(() => {
 
   if (saveKey) {
     watch(saveKey, (v) => {
-      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (v && !isSendShortcutBlocked()) {
         console.log('Ctrl + S have been pressed')
         reformat()
       }
@@ -389,7 +450,7 @@ export const useSendStore = createGlobalState(() => {
 
   if (up) {
     watch(up, (v) => {
-      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (v && !isSendShortcutBlocked()) {
         console.log('Up have been pressed')
         navigateHistory('up')
       }
@@ -397,7 +458,7 @@ export const useSendStore = createGlobalState(() => {
   }
   if (down) {
     watch(down, (v) => {
-      if (v && !document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (v && !isSendShortcutBlocked()) {
         console.log('Down have been pressed')
         navigateHistory('down')
       }
@@ -442,6 +503,7 @@ export const useSendStore = createGlobalState(() => {
           fileMeta: fileMetaFromPayload(selectedFilePayload.value),
         }),
         textDraftBeforeFile: textDraftBeforeFile.value,
+        lineEnding: draftLineEnding.value,
       }
     }
 
@@ -449,10 +511,12 @@ export const useSendStore = createGlobalState(() => {
       type: 'text',
       sendData: sendData.value,
       textDraftBeforeFile: textDraftBeforeFile.value,
+      lineEnding: draftLineEnding.value,
     }
   }
 
   function restoreDraftSnapshot(snapshot) {
+    draftLineEnding.value = snapshot?.lineEnding ?? null
     if (snapshot?.type === FILE_RECORD_DISPLAY) {
       selectedFilePayload.value = snapshot.payload
       textDraftBeforeFile.value = snapshot.textDraftBeforeFile || ''
@@ -490,16 +554,13 @@ export const useSendStore = createGlobalState(() => {
 
     selectedFilePayload.value = null
     textDraftBeforeFile.value = ''
+    draftLineEnding.value = null
 
     if (payloadRecord.display === 'hex') {
       sendData.value = bufferToHexFormat(recordData)
     }
     else if (payloadRecord.display === 'ascii') {
-      const decoder = new TextDecoder()
-      let text = decoder.decode(recordData)
-      if (lineEnding.value && text.endsWith(lineEnding.value))
-        text = text.slice(0, -lineEnding.value.length)
-      sendData.value = text
+      sendData.value = bufferToString(recordData)
     }
     else {
       sendData.value = Array.from(recordData).join(' ')
@@ -590,6 +651,9 @@ export const useSendStore = createGlobalState(() => {
     hasSelectedFile,
     canSend,
     sendData,
+    draftLineEndingOptions,
+    draftSendLineEndingId,
+    draftAutoAppendLineEnding,
     clear,
     sendHistory,
     onInput,

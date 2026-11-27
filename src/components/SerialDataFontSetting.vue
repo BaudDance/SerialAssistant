@@ -10,6 +10,7 @@ import {
   SYSTEM_SERIAL_DATA_FONT_FAMILY,
 } from '@/utils/serialDataFont'
 
+const builtinFontLabel = '等距更纱黑体 SC（内置）'
 const popoverOpen = ref(false)
 const editingCustomFont = ref(false)
 const customFontName = ref('')
@@ -30,7 +31,7 @@ const availableLocalFontFamilies = computed(() => localFontFamilies.value.filter
 
 const selectedFontLabel = computed(() => {
   if (serialDataFontFamily.value === BUILTIN_SERIAL_DATA_FONT_FAMILY)
-    return 'JetBrains Maple Mono（内置）'
+    return builtinFontLabel
   if (serialDataFontFamily.value === SYSTEM_SERIAL_DATA_FONT_FAMILY)
     return '系统等宽字体'
   return serialDataFontFamily.value
@@ -113,14 +114,14 @@ function saveCustomFont() {
 
                 <CommandGroup heading="推荐">
                   <CommandItem
-                    value="builtin-jetbrains-maple-mono"
+                    value="builtin-sarasa-mono-sc"
                     @select="selectFont(BUILTIN_SERIAL_DATA_FONT_FAMILY)"
                   >
                     <Check
                       class="size-4"
                       :class="serialDataFontFamily === BUILTIN_SERIAL_DATA_FONT_FAMILY ? 'opacity-100' : 'opacity-0'"
                     />
-                    <span class="flex-1">JetBrains Maple Mono（内置）</span>
+                    <span class="flex-1">{{ builtinFontLabel }}</span>
                     <span class="text-xs text-muted-foreground">推荐</span>
                   </CommandItem>
                   <CommandItem value="system-monospace" @select="selectFont(SYSTEM_SERIAL_DATA_FONT_FAMILY)">
