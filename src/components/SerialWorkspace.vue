@@ -1,6 +1,7 @@
 <script setup>
 import { defineAsyncComponent, onBeforeUnmount, provide, ref, watch } from 'vue'
 import ActivityBar from '@/components/ActivityBar/ActivityBar.vue'
+import AgentActivity from '@/components/AgentActivity.vue'
 import ControlPanel from '@/components/ControlPanel/ControlPanel.vue'
 import PlotterPanel from '@/components/PlotterPanel/PlotterPanel.vue'
 import QuickInputDock from '@/components/QuickInputPanel/QuickInputDock.vue'
@@ -35,6 +36,8 @@ const { readType } = useSerialStore()
 const { showFullScreen, showTerminalMode, showPlotterMode, fullScreenBreakpoint, showSettingPanel, showQuickInputPanel, showSendPanel } = useLayout()
 const settingPanelRef = ref()
 const sendPanelRef = ref()
+const showAgent = ref(false)
+const agentAvailable = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
 watch(showSettingPanel, (newVal) => {
   if (newVal) {
@@ -182,6 +185,8 @@ if (typeof window !== 'undefined') {
 
       <div class="min-w-0 h-full flex flex-1 flex-col">
         <TopBar
+          v-model:show-agent="showAgent"
+          :agent-available="agentAvailable"
           class="bg-sidebar"
           :class="[showFullScreen ? 'border-b' : 'border-t']"
         />
@@ -219,6 +224,7 @@ if (typeof window !== 'undefined') {
 
         <StatusBar class="bg-sidebar border-r border-b border-t" />
       </div>
+      <AgentActivity v-if="showAgent" @close="showAgent = false" />
       <QuickInputDock
         v-if="showQuickInputPanel && !showTerminalMode"
         :class="[showFullScreen ? '' : 'rounded-r-lg border']"
