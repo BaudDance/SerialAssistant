@@ -2,9 +2,21 @@
 
 `serialctl` 是波特律动串口助手的本机命令行工具。首版使用 Windows 命名管道连接每个用户的本机守护进程，要求 Node.js 22 或更新版本。
 
-## 安装与使用
+## 从仓库直接使用
 
-在仓库根目录安装本地包一次。
+在仓库根目录运行以下命令。Agent 可以用 `--help` 获取可用命令和参数，用 `--json` 读取结构化结果。
+
+```powershell
+pnpm install
+node .\packages\serialctl\cli.js --help
+node .\packages\serialctl\cli.js ports --json
+```
+
+下文示例中的 `serialctl` 也可以换成 `node .\packages\serialctl\cli.js`。
+
+## 全局安装与串口会话
+
+如果希望从任意目录使用 `serialctl`，在仓库根目录打包并安装。
 
 ```powershell
 npm pack ./packages/serialctl
@@ -23,6 +35,13 @@ serialctl daemon stop --json
 ```
 
 示例中的指令、换行和应答模式需要与设备协议一致。用 `serialctl --help` 查看完整参数。文本输入使用 UTF-8，二进制发送和匹配分别使用 `--hex` 与 `--match-hex`。`daemon stop` 需要先关闭活动会话。
+
+## 旁观 Agent 的串口操作
+
+- **网页侧栏。** 在运行 `serialctl` 的 Windows 电脑上，从仓库根目录运行 `pnpm dev --host 127.0.0.1`。打开 [本地串口助手](http://127.0.0.1:11922/)，点顶部工具栏的机器人图标。只读侧栏会显示打开或关闭串口、发送、接收、等待应答、采集及失败状态。后台进程在内存保留最近 250 条串口活动。
+- **终端。** 运行 `serialctl session list --json`，按端口找到 Agent 打开的 `sessionId`，再运行 `serialctl follow --session <ID>`，将 `<ID>` 换成实际会话 ID。这样可以订阅同一个串口会话的收发数据。
+
+如果侧栏提示后台版本过旧，等当前任务结束并关闭所有活动会话，再运行 `serialctl daemon stop --json`。下一次通过当前仓库的 CLI 打开串口时会启动新版后台。使用全局命令的用户可以先重新打包并安装。
 
 ## 连续接收和采集窗口
 

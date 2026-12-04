@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { SerialPortMock } from 'serialport'
 import { runDaemon } from './daemon.js'
+import { request } from './ipc.js'
 
 const exec = promisify(execFile)
 const cli = fileURLToPath(new URL('./cli.js', import.meta.url))
@@ -102,6 +103,14 @@ test('session survives CLI exits and captures split responses and timed samples'
     const timeout = await call(['wait', '--session', sessionId, '--after', '3', '--match', 'VERSION', '--timeout', '15ms'])
     assert.equal(timeout.error.code, 'TIMEOUT')
     assert.equal(timeout.exitCode, 3)
+    const activity = await request(ipc, 'activity')
+    assert.deepEqual(activity.filter(entry => entry.direction).map(entry => [
+      entry.direction,
+      entry.port,
+      Buffer.from(entry.bytes, 'base64').toString(),
+    ]), [['tx', path, 'VERSION\r\n'], ['rx', path, 'VER'], ['rx', path, 'SION=1']])
+    assert.ok(activity.some(entry => entry.operation === 'transact' && entry.status === 'completed'))
+    assert.ok(activity.some(entry => entry.operation === 'wait' && entry.status === 'failed' && entry.code === 'TIMEOUT'))
     const out = join(dir, `${randomUUID()}.ndjson`)
     const capture = await call(['capture', '--session', sessionId, '--duration', '120ms', '--text', 'STEP', '--out', out])
     assert.equal(capture.eventCount, 3)
@@ -158,4 +167,8 @@ test('session survives CLI exits and captures split responses and timed samples'
   finally {
     await call(['session', 'close', '--session', sessionId])
   }
+  const activity = await request(ipc, 'activity')
+  assert.equal(activity.length, 250)
+  assert.equal(activity.at(-1).operation, 'session close')
+  assert.equal(activity.at(-1).status, 'completed')
 })

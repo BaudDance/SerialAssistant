@@ -252,9 +252,18 @@ src/
 
 ## 🔧 核心功能 / Core Features
 
-### 本机串口 CLI / Local Serial CLI
+### AI 串口调试 / AI Serial Debugging
 
-Windows 上可用 `serialctl` 让 Agent 或脚本持续读取同一个串口会话、发送并等待应答、抓取时序数据。首次打开会话会自动启动后台进程。安装、命令和数据格式见 [serialctl 使用说明](packages/serialctl/README.md)。
+Windows 上，有终端权限的 Agent 或脚本可以直接调用本项目的 `serialctl`，枚举串口、发送并等待应答、采集数据，以及重跑调试流程。在仓库根目录安装依赖后，可以直接查看可用命令和本机串口。
+
+```powershell
+node .\packages\serialctl\cli.js --help
+node .\packages\serialctl\cli.js ports --json
+```
+
+要在网页里旁观操作，在同一台电脑从仓库根目录运行 `pnpm dev --host 127.0.0.1`，打开 [本地串口助手](http://127.0.0.1:11922/)，点顶部工具栏的机器人图标，展开只读的「Agent 活动」侧栏。由 `serialctl` 打开串口后，侧栏会显示操作、收发和执行结果。网页无需打开同一个串口。
+
+命令参数、终端旁观和后台进程更新步骤见 [serialctl 使用说明](packages/serialctl/README.md)。
 
 ### 串口连接 / Serial Connection
 

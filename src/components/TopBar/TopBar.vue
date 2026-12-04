@@ -1,6 +1,9 @@
 <script  setup>
-import { ChartLine, List, Terminal } from 'lucide-vue-next'
+import { Bot, ChartLine, List, Terminal } from 'lucide-vue-next'
 import { useLayout } from '@/composables/useLayout'
+
+defineProps({ agentAvailable: Boolean })
+const showAgent = defineModel('showAgent', { type: Boolean })
 
 const { workspaceMode, showFullScreen, showTerminalMode, showSettingPanel, showQuickInputPanel, showSendPanel, fullScreenBreakpoint, setWorkspaceMode } = useLayout()
 
@@ -74,6 +77,25 @@ const buttonClass = computed(() => {
           </TooltipTrigger>
           <TooltipContent>
             <p>点击{{ showQuickInputPanel ? '折叠' : '展开' }}快捷输入面板</p>
+          </TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+
+      <TooltipProvider v-if="agentAvailable">
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Toggle
+              v-model="showAgent"
+              :class="buttonClass"
+              :aria-expanded="showAgent"
+              :aria-controls="showAgent ? 'agent-activity' : undefined"
+              aria-label="Agent 活动"
+            >
+              <Bot class="size-4" />
+            </Toggle>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>{{ showAgent ? '关闭' : '打开' }} Agent 活动</p>
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>

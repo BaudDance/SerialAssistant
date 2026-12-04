@@ -10,8 +10,19 @@ import { SerialPort } from 'serialport'
 import { getIpc, MAX_REQUEST, PROTOCOL } from './ipc.js'
 import { createSessions, SerialctlError } from './session.js'
 
+const observedOperations = new Set(['session open', 'session close', 'send', 'wait', 'transact', 'capture', 'capture triggered'])
+
 export async function runDaemon(ipc, Port = SerialPort) {
-  const sessions = createSessions(Port)
+  const activity = []
+  let activityId = 0
+  function record(entry) {
+    activity.push({ id: ++activityId, time: new Date().toISOString(), ...entry })
+    if (activity.length > 250)
+      activity.shift()
+  }
+  const sessions = createSessions(Port, (port, { direction, time, bytes, byteLength }) => {
+    record({ port, direction, time, bytes, byteLength })
+  })
   const token = randomBytes(32).toString('hex')
   let ready = false
   let stopping = false
@@ -35,7 +46,23 @@ export async function runDaemon(ipc, Port = SerialPort) {
     }
     if (stopping)
       throw new SerialctlError('DAEMON_STOPPING', 'Daemon is shutting down')
-    return sessions.dispatch(request.operation, request.args, signal)
+    const { operation, args } = request
+    if (operation === 'activity')
+      return activity
+    if (!observedOperations.has(operation))
+      return sessions.dispatch(operation, args, signal)
+
+    const port = args.port ?? sessions.portFor(args.sessionId)
+    record({ operation, port, status: 'started' })
+    try {
+      const result = await sessions.dispatch(operation, args, signal)
+      record({ operation, port, status: 'completed' })
+      return result
+    }
+    catch (error) {
+      record({ operation, port, status: 'failed', code: error.code })
+      throw error
+    }
   }
 
   const server = createServer((socket) => {

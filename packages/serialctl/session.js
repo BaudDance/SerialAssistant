@@ -25,9 +25,10 @@ class Session {
   closed = false
   pendingWrites = 0
 
-  constructor(port, settings) {
+  constructor(port, settings, onData) {
     this.port = port
     this.settings = settings
+    this.onData = onData
     this.startedAt = new Date().toISOString()
     port.on('data', data => this.record('rx', data))
     port.on('error', error => this.end(error.message))
@@ -50,7 +51,7 @@ class Session {
     for (let offset = 0; offset < bytes.length; offset += BYTE_CHUNK) {
       const chunk = bytes.subarray(offset, offset + BYTE_CHUNK)
       const sequence = ++this.sequence
-      this.journal[(sequence - 1) % MAX_EVENTS] = {
+      const event = {
         sequence,
         direction,
         time: new Date().toISOString(),
@@ -58,6 +59,8 @@ class Session {
         bytes: chunk.toString('base64'),
         byteLength: chunk.length,
       }
+      this.journal[(sequence - 1) % MAX_EVENTS] = event
+      this.onData?.(this.settings.port, event)
     }
     this.updates.emit('change')
   }
@@ -234,7 +237,7 @@ class Session {
   }
 }
 
-export function createSessions(SerialPort) {
+export function createSessions(SerialPort, onData) {
   const sessions = new Map()
 
   async function open(settings) {
@@ -252,7 +255,7 @@ export function createSessions(SerialPort) {
     if (sessions.size >= 32)
       throw new SerialctlError('BUSY', 'Close an existing session before opening another')
     const port = new SerialPort({ ...options, path, autoOpen: false })
-    const session = new Session(port, settings)
+    const session = new Session(port, settings, onData)
     sessions.set(session.id, session)
     session.opening = new Promise((resolve, reject) => port.open(error => error ? reject(error) : resolve())).then(() => {
       session.state = 'open'
@@ -285,6 +288,7 @@ export function createSessions(SerialPort) {
 
   return {
     get size() { return sessions.size },
+    portFor(sessionId) { return sessions.get(sessionId)?.settings.port },
     async dispatch(operation, args, signal) {
       if (operation === 'session open')
         return open(args)
