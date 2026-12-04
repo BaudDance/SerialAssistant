@@ -76,20 +76,27 @@ export async function ensureDaemon(ipc) {
   }
 
   let spawnError
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./daemon.js', import.meta.url))], {
-    detached: true,
-    windowsHide: true,
-    stdio: 'ignore',
-  })
-  child.once('error', (error) => {
-    spawnError = error
-  })
-  child.unref()
-
+  let starting
+  let attempts = 0
   const deadline = performance.now() + 5000
   while (performance.now() < deadline) {
     if (spawnError)
       break
+    if (!starting && attempts < 3) {
+      attempts++
+      starting = spawn(process.execPath, [fileURLToPath(new URL('./daemon.js', import.meta.url))], {
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+      starting.once('error', (error) => {
+        spawnError = error
+      })
+      starting.once('exit', () => {
+        starting = undefined
+      })
+      starting.unref()
+    }
     try {
       await request(ipc, 'ping', {}, 500)
       return

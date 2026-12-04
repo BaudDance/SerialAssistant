@@ -82,6 +82,25 @@ class Session {
       throw new SerialctlError('SESSION_DISCONNECTED', this.error || 'Session is closed or disconnected')
   }
 
+  async follow(args, signal) {
+    const deadline = AbortSignal.timeout(args.waitMs)
+    const waiting = AbortSignal.any([deadline, signal])
+    for (;;) {
+      signal.throwIfAborted()
+      const result = this.read(args)
+      if (result.events.length || result.missingEvents || result.state !== 'open' || deadline.aborted)
+        return result
+      args = { ...args, after: result.cursor }
+      try {
+        await once(this.updates, 'change', { signal: waiting })
+      }
+      catch (error) {
+        if (!deadline.aborted || signal.aborted)
+          throw error
+      }
+    }
+  }
+
   async wait({ after, match, timeout }, signal) {
     const needle = Buffer.from(match, 'hex')
     const deadline = AbortSignal.timeout(timeout)
@@ -168,40 +187,50 @@ class Session {
     })
   }
 
-  async capture({ after, duration, hex }, signal) {
-    const window = async () => {
+  async capture({ after, duration, hex, trigger, triggerTimeout }, signal) {
+    const capture = new AbortController()
+    const active = AbortSignal.any([signal, capture.signal])
+    const arm = async () => {
       signal.throwIfAborted()
       this.assertOpen()
       const cursor = after ?? this.sequence
       this.read({ after: cursor, limit: 0 })
       const startedAt = new Date().toISOString()
-      const timer = new AbortController()
-      const disconnect = () => {
-        if (this.state !== 'open')
-          timer.abort()
-      }
-      this.updates.on('change', disconnect)
-      const done = delay(duration, undefined, { signal: AbortSignal.any([signal, timer.signal]) }).then(() => this.sequence)
-      done.catch(() => {})
-      try {
-        const sent = hex ? await this.write(hex, signal) : undefined
-        let through
-        try {
-          through = await done
-        }
-        catch (error) {
-          if (!timer.signal.aborted || signal.aborted)
-            throw error
-          through = this.sequence
-        }
-        return { session: this.info(), startedAt, finishedAt: new Date().toISOString(), sent, ...this.read({ after: cursor, through, limit: MAX_EVENTS }) }
-      }
-      finally {
-        timer.abort()
-        this.updates.off('change', disconnect)
-      }
+      const ready = trigger
+        ? this.wait({ after: this.sequence, match: trigger, timeout: triggerTimeout }, active).then(match => ({ match, done: this.captureWindow(duration, active) }))
+        : Promise.resolve({ done: this.captureWindow(duration, active) })
+      ready.catch(() => {})
+      const sent = hex ? await this.write(hex, active) : undefined
+      return { cursor, startedAt, sent, ...await ready }
     }
-    return hex ? this.queueWrite(window) : window()
+    try {
+      const { cursor, startedAt, sent, match, done } = await (hex ? this.queueWrite(arm) : arm())
+      const { through, finishedAt, stoppedBy } = await done
+      return { session: this.info(), startedAt, finishedAt, stoppedBy, trigger: match, sent, ...this.read({ after: cursor, through, limit: MAX_EVENTS }) }
+    }
+    finally {
+      capture.abort()
+    }
+  }
+
+  captureWindow(duration, signal) {
+    const disconnected = new AbortController()
+    const onChange = () => {
+      if (this.state !== 'open')
+        disconnected.abort()
+    }
+    this.updates.on('change', onChange)
+    onChange()
+    const window = delay(duration, undefined, { signal: AbortSignal.any([signal, disconnected.signal]) }).then(
+      () => ({ through: this.sequence, finishedAt: new Date().toISOString(), stoppedBy: 'duration' }),
+      (error) => {
+        if (signal.aborted || !disconnected.signal.aborted)
+          throw error
+        return { through: this.sequence, finishedAt: new Date().toISOString(), stoppedBy: this.state }
+      },
+    ).finally(() => this.updates.off('change', onChange))
+    window.catch(() => {})
+    return window
   }
 }
 
@@ -267,9 +296,11 @@ export function createSessions(SerialPort) {
       switch (operation) {
         case 'session close': return close(session)
         case 'read': return session.read(args)
+        case 'follow': return session.follow(args, signal)
         case 'wait': return session.wait(args, signal)
         case 'send': return session.queueWrite(() => session.write(args.hex, signal))
         case 'transact': return session.transact(args, signal)
+        case 'capture triggered':
         case 'capture': return session.capture(args, signal)
         default: throw new SerialctlError('INVALID_COMMAND', 'Unknown operation')
       }

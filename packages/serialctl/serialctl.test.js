@@ -64,7 +64,13 @@ test('session survives CLI exits and captures split responses and timed samples'
   const ipc = JSON.parse(stdout)
   const path = 'COM77'
   SerialPortMock.binding.createPort(path)
+  let device
   class Device extends SerialPortMock {
+    constructor(options) {
+      super(options)
+      device = this
+    }
+
     write(bytes, callback) {
       const command = bytes.toString()
       if (command === 'VERSION\r\n') {
@@ -74,6 +80,10 @@ test('session survives CLI exits and captures split responses and timed samples'
       if (command === 'STEP') {
         this.port.emitData(Buffer.from('0,0'))
         setTimeout(() => this.port.emitData(Buffer.from('1,25')), 20)
+      }
+      if (command === 'DISCONNECT') {
+        this.port.emitData(Buffer.from('last sample'))
+        setTimeout(() => this.close(), 20)
       }
       return super.write(bytes, callback)
     }
@@ -100,6 +110,30 @@ test('session survives CLI exits and captures split responses and timed samples'
     assert.deepEqual(samples.map(event => Buffer.from(event.bytes, 'base64').toString()), ['STEP', '0,0', '1,25'])
     const read = await call(['read', '--session', sessionId, '--after', '3', '--direction', 'rx'])
     assert.deepEqual(read.events.map(event => event.sequence), [5, 6])
+    const rejectedCapture = await call(['capture', '--session', sessionId, '--duration', '120ms', '--text', 'STEP', '--out', out])
+    assert.equal(rejectedCapture.error.code, 'CAPTURE_OUTPUT')
+    assert.equal((await call(['session', 'list']))[0].cursor, 6)
+
+    const follow = exec(process.execPath, [cli, 'follow', '--session', sessionId, '--after', '6', '--direction', 'rx', '--duration', '1s'], { env, cwd: dir, windowsHide: true })
+    const triggered = await call(['capture', '--session', sessionId, '--after', '5', '--duration', '50ms', '--text', 'STEP', '--trigger', '0,01,25', '--out', join(dir, 'triggered.ndjson')])
+    assert.deepEqual(triggered.trigger, { firstSequence: 8, lastSequence: 9 })
+    assert.equal(triggered.stoppedBy, 'duration')
+    assert.equal(triggered.eventCount, 4)
+    const { stdout: streamed } = await follow
+    assert.deepEqual(streamed.trim().split('\n').map(line => JSON.parse(line).sequence), [8, 9])
+
+    const missingTrigger = join(dir, 'timeout.ndjson')
+    const noMatch = await call(['capture', '--session', sessionId, '--duration', '50ms', '--trigger', '1,25', '--trigger-timeout', '20ms', '--out', missingTrigger])
+    assert.equal(noMatch.error.code, 'TIMEOUT')
+    await assert.rejects(readFile(missingTrigger), { code: 'ENOENT' })
+
+    device.emit('data', Buffer.alloc(1024 * 4097))
+    const { stdout: withGap } = await exec(process.execPath, [cli, 'follow', '--session', sessionId, '--direction', 'tx', '--duration', '100ms'], { env, cwd: dir, windowsHide: true })
+    assert.deepEqual(JSON.parse(withGap), { type: 'gap', missingEvents: 10, cursor: 10 })
+
+    const partial = await call(['capture', '--session', sessionId, '--duration', '5s', '--text', 'DISCONNECT', '--out', join(dir, 'partial.ndjson')])
+    assert.equal(partial.stoppedBy, 'disconnected')
+    assert.equal(partial.eventCount, 2)
   }
   finally {
     await call(['session', 'close', '--session', sessionId])

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Buffer } from 'node:buffer'
-import { writeFile } from 'node:fs/promises'
+import { open, unlink } from 'node:fs/promises'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { daemonUnavailable, ensureDaemon, getIpc, request } from './ipc.js'
@@ -12,10 +12,11 @@ const commands = {
   'session list': '',
   'session close': 'session',
   'read': 'session after limit direction',
+  'follow': 'session after limit direction duration',
   'send': 'session text hex eol',
   'wait': 'session after match match-hex timeout',
   'transact': 'session text hex eol match match-hex timeout',
-  'capture': 'session after duration text hex eol out',
+  'capture': 'session after duration text hex eol trigger trigger-hex trigger-timeout out',
   'daemon status': '',
   'daemon stop': '',
 }
@@ -28,16 +29,19 @@ const help = `Usage: serialctl <command> [options]
   session list
   session close --session ID
   read --session ID [--after 0] [--limit 100] [--direction rx|tx]
+  follow --session ID [--after 0] [--limit 100] [--direction rx|tx] [--duration 30s]
   send --session ID (--text TEXT | --hex HEX) [--eol none|lf|cr|crlf]
   wait --session ID [--after 0] (--match TEXT | --match-hex HEX) [--timeout 3s]
   transact --session ID (--text TEXT | --hex HEX) [--eol none|lf|cr|crlf]
            (--match TEXT | --match-hex HEX) [--timeout 3s]
   capture --session ID --duration 10s --out run.ndjson [--after CURSOR]
           [--text TEXT | --hex HEX] [--eol none|lf|cr|crlf]
+          [--trigger TEXT | --trigger-hex HEX] [--trigger-timeout 10s]
   daemon status
   daemon stop
 
-Use --json for machine-readable output. Text options use UTF-8. Durations accept ms or s.`
+Use --json for machine-readable output. Follow always writes NDJSON.
+Text options use UTF-8. Durations accept ms or s.`
 
 function invalid(message) {
   throw new SerialctlError('INVALID_ARGUMENT', message)
@@ -70,7 +74,7 @@ function duration(name, value, max) {
 function payload(values, textName, hexName, optional = false) {
   const input = values[textName]
   const hex = values[hexName]
-  if (input === undefined && hex === undefined && optional && values.eol === undefined)
+  if (input === undefined && hex === undefined && optional && (textName !== 'text' || values.eol === undefined))
     return undefined
   if ((input === undefined) === (hex === undefined))
     invalid(`Specify exactly one of --${textName} and --${hexName}`)
@@ -108,9 +112,9 @@ function getArguments(command, values) {
   const args = {}
   if (commands[command].split(' ').includes('session'))
     args.sessionId = required(values, 'session')
-  if (values.after !== undefined || ['read', 'wait'].includes(command))
+  if (values.after !== undefined || ['read', 'follow', 'wait'].includes(command))
     args.after = integer('after', values.after ?? '0', 0, Number.MAX_SAFE_INTEGER)
-  if (command === 'read') {
+  if (['read', 'follow'].includes(command)) {
     args.limit = integer('limit', values.limit ?? '100', 1, 1000)
     if (values.direction !== undefined)
       args.direction = choice('direction', values.direction, ['rx', 'tx'])
@@ -121,9 +125,82 @@ function getArguments(command, values) {
     args.match = payload(values, 'match', 'match-hex')
     args.timeout = duration('timeout', values.timeout ?? '3s', 300000)
   }
-  if (command === 'capture')
+  if (command === 'capture') {
     args.duration = duration('duration', required(values, 'duration'), 300000)
+    args.trigger = payload(values, 'trigger', 'trigger-hex', true)
+    if (args.trigger)
+      args.triggerTimeout = duration('trigger-timeout', values['trigger-timeout'] ?? '10s', 300000)
+    else if (values['trigger-timeout'] !== undefined)
+      invalid('--trigger-timeout requires --trigger or --trigger-hex')
+  }
+  if (command === 'follow' && values.duration !== undefined)
+    args.duration = duration('duration', values.duration, 300000)
   return args
+}
+
+async function follow(ipc, args) {
+  const { duration, ...options } = args
+  const deadline = duration === undefined ? Infinity : performance.now() + duration
+  let cursor = options.after
+  const write = record => new Promise((resolve, reject) => {
+    process.stdout.write(`${JSON.stringify(record)}\n`, error => error ? reject(error) : resolve())
+  })
+  const onOutputError = () => {} // The write callback handles failures, including a closed pipe.
+  process.stdout.on('error', onOutputError)
+  try {
+    while (performance.now() < deadline) {
+      const waitMs = Math.max(1, Math.min(5000, Math.ceil(deadline - performance.now())))
+      const result = await request(ipc, 'follow', { ...options, after: cursor, waitMs }, waitMs + 5000)
+      if (result.missingEvents)
+        await write({ type: 'gap', missingEvents: result.missingEvents, cursor: cursor + result.missingEvents })
+      for (const event of result.events)
+        await write({ type: 'event', ...event })
+      cursor = result.cursor
+      if (result.state !== 'open') {
+        await write({ type: 'status', state: result.state, cursor })
+        return
+      }
+    }
+  }
+  catch (error) {
+    if (error.code !== 'EPIPE' || error.syscall !== 'write')
+      throw error
+  }
+  finally {
+    process.stdout.off('error', onOutputError)
+  }
+}
+
+async function capture(ipc, args, output) {
+  let file
+  try {
+    file = await open(output, 'wx')
+  }
+  catch (error) {
+    throw new SerialctlError('CAPTURE_OUTPUT', error.message, { code: error.code })
+  }
+  let result
+  try {
+    const operation = args.trigger ? 'capture triggered' : 'capture'
+    result = await request(ipc, operation, args, args.duration + (args.triggerTimeout ?? 0) + 12000)
+  }
+  catch (error) {
+    await file.close().catch(() => {})
+    await unlink(output).catch(() => {})
+    throw error
+  }
+  const { events, ...metadata } = result
+  const lines = [JSON.stringify({ type: 'capture', version: 1, ...metadata }), ...events.map(event => JSON.stringify(event))]
+  try {
+    await file.writeFile(`${lines.join('\n')}\n`)
+    return { ...metadata, output, eventCount: events.length }
+  }
+  catch (error) {
+    throw new SerialctlError('CAPTURE_OUTPUT', error.message, { code: error.code })
+  }
+  finally {
+    await file.close()
+  }
 }
 
 async function run(argv) {
@@ -152,10 +229,13 @@ async function run(argv) {
     await ensureDaemon(ipc)
   const output = command === 'capture' ? required(values, 'out') : undefined
   const operation = command === 'daemon status' ? 'ping' : command
-  let result
   try {
+    if (command === 'follow')
+      return await follow(ipc, args)
+    if (output !== undefined)
+      return await capture(ipc, args, output)
     const timeout = args.timeout || args.duration || 0
-    result = await request(ipc, operation, args, timeout + 12000)
+    return await request(ipc, operation, args, timeout + 12000)
   }
   catch (error) {
     if (daemonUnavailable(error)) {
@@ -165,13 +245,6 @@ async function run(argv) {
     }
     throw error
   }
-  if (output !== undefined) {
-    const { events, ...metadata } = result
-    const lines = [JSON.stringify({ type: 'capture', version: 1, ...metadata }), ...events.map(event => JSON.stringify(event))]
-    await writeFile(output, `${lines.join('\n')}\n`, { flag: 'wx' })
-    return { ...metadata, output, eventCount: events.length }
-  }
-  return result
 }
 
 const argv = process.argv.slice(2)
