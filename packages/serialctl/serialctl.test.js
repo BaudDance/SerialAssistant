@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -130,6 +130,26 @@ test('session survives CLI exits and captures split responses and timed samples'
     device.emit('data', Buffer.alloc(1024 * 4097))
     const { stdout: withGap } = await exec(process.execPath, [cli, 'follow', '--session', sessionId, '--direction', 'tx', '--duration', '100ms'], { env, cwd: dir, windowsHide: true })
     assert.deepEqual(JSON.parse(withGap), { type: 'gap', missingEvents: 10, cursor: 10 })
+
+    const workflow = join(dir, 'workflow.json')
+    const send = { command: 'send', options: { text: 'VERSION', eol: 'crlf' } }
+    const wait = { command: 'wait', options: { match: 'VERSION=1' } }
+    const run = ['run', '--session', sessionId, '--file', workflow]
+    const statusBefore = (await call(['session', 'list']))[0].cursor
+    await writeFile(workflow, JSON.stringify({ version: 1, steps: [send, { command: 'wait', options: { match: false } }] }))
+    assert.equal((await call(run)).error.code, 'INVALID_ARGUMENT')
+    assert.equal((await call(['session', 'list']))[0].cursor, statusBefore)
+    await writeFile(workflow, JSON.stringify({ version: 1, steps: [send, wait, { command: 'capture', options: { text: 'STEP', trigger: '1,25', duration: '50ms', out: 'workflow.ndjson' } }] }))
+    const replayed = await call(run)
+    assert.deepEqual(replayed.completed.map(step => step.command), ['send', 'wait', 'capture'])
+    assert.equal(replayed.completed[1].lastSequence, statusBefore + 3)
+    assert.equal(replayed.completed[2].eventCount, 3)
+    await writeFile(workflow, JSON.stringify({ version: 1, steps: [send, { command: 'wait', options: { match: 'ABSENT', timeout: '60ms' } }, send] }))
+    const stopped = await call(run)
+    assert.equal(stopped.error.code, 'TIMEOUT')
+    assert.equal(stopped.error.details.step, 2)
+    assert.equal(stopped.error.details.completed.length, 1)
+    assert.equal((await call(['session', 'list']))[0].cursor, replayed.cursor + 3)
 
     const partial = await call(['capture', '--session', sessionId, '--duration', '5s', '--text', 'DISCONNECT', '--out', join(dir, 'partial.ndjson')])
     assert.equal(partial.stoppedBy, 'disconnected')

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Buffer } from 'node:buffer'
-import { open, unlink } from 'node:fs/promises'
+import { open, readFile, unlink } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { daemonUnavailable, ensureDaemon, getIpc, request } from './ipc.js'
@@ -17,6 +18,7 @@ const commands = {
   'wait': 'session after match match-hex timeout',
   'transact': 'session text hex eol match match-hex timeout',
   'capture': 'session after duration text hex eol trigger trigger-hex trigger-timeout out',
+  'run': 'session file',
   'daemon status': '',
   'daemon stop': '',
 }
@@ -37,6 +39,7 @@ const help = `Usage: serialctl <command> [options]
   capture --session ID --duration 10s --out run.ndjson [--after CURSOR]
           [--text TEXT | --hex HEX] [--eol none|lf|cr|crlf]
           [--trigger TEXT | --trigger-hex HEX] [--trigger-timeout 10s]
+  run --session ID --file workflow.json
   daemon status
   daemon stop
 
@@ -203,6 +206,76 @@ async function capture(ipc, args, output) {
   }
 }
 
+async function replay(ipc, sessionId, file) {
+  let workflow
+  try {
+    workflow = JSON.parse(await readFile(file, 'utf8'))
+  }
+  catch (error) {
+    if (error instanceof SyntaxError)
+      invalid(`Invalid workflow JSON: ${error.message}`)
+    throw new SerialctlError('WORKFLOW_FILE', error.message, { code: error.code })
+  }
+  if (workflow?.version !== 1 || !Array.isArray(workflow.steps) || workflow.steps.length < 1 || workflow.steps.length > 100)
+    invalid('A workflow requires version 1 and 1 to 100 steps')
+
+  const outputs = new Set()
+  const steps = workflow.steps.map((step, index) => {
+    try {
+      const { command, options } = step ?? {}
+      if (!['send', 'wait', 'transact', 'capture'].includes(command))
+        invalid('Expected send, wait, transact, or capture')
+      if (!options || typeof options !== 'object' || Array.isArray(options))
+        invalid('Expected an options object')
+      const allowed = commands[command].split(' ').filter(name => !['session', 'after'].includes(name))
+      for (const [name, value] of Object.entries(options)) {
+        if (!allowed.includes(name) || typeof value !== 'string')
+          invalid(`Unexpected option or non-string value: ${name}`)
+      }
+      const args = getArguments(command, { ...options, session: sessionId })
+      const output = command === 'capture' ? resolve(required(options, 'out')) : undefined
+      if (output !== undefined) {
+        const key = output.toLowerCase()
+        if (outputs.has(key))
+          invalid('Duplicate capture output path')
+        outputs.add(key)
+      }
+      return { command, args, output, step: index + 1 }
+    }
+    catch (error) {
+      throw new SerialctlError('INVALID_ARGUMENT', `Workflow step ${index + 1}: ${error.message}`)
+    }
+  })
+
+  const sessions = await request(ipc, 'session list')
+  const session = sessions.find(entry => entry.sessionId === sessionId)
+  if (!session || session.state !== 'open')
+    throw new SerialctlError('SESSION_DISCONNECTED', 'Workflow requires an open session')
+  let cursor = session.cursor
+  const completed = []
+  for (const { command, args, output, step } of steps) {
+    try {
+      if (command === 'wait' || command === 'capture')
+        args.after = cursor
+      const result = output === undefined
+        ? await request(ipc, command, args, (args.timeout ?? 0) + 12000)
+        : await capture(ipc, args, output)
+      if (command === 'send')
+        cursor = result.firstSequence - 1 // The next wait can see replies received before the write callback.
+      else
+        cursor = result.cursor ?? result.lastSequence
+      const { events, ...evidence } = result
+      completed.push({ step, command, ...evidence, ...(events && { eventCount: events.length }) })
+      if (result.missingEvents || (result.state && result.state !== 'open'))
+        throw new SerialctlError('INCOMPLETE_EVIDENCE', 'The workflow lost data or the device disconnected')
+    }
+    catch (error) {
+      throw new SerialctlError(error.code || 'WORKFLOW_FAILED', `Workflow step ${step} (${command}): ${error.message}`, { step, cursor, completed, cause: error.details })
+    }
+  }
+  return { sessionId, cursor, completed }
+}
+
 async function run(argv) {
   if (!argv.length || argv.includes('--help') || argv[0] === '-h') {
     console.log(help)
@@ -232,6 +305,8 @@ async function run(argv) {
   try {
     if (command === 'follow')
       return await follow(ipc, args)
+    if (command === 'run')
+      return await replay(ipc, args.sessionId, required(values, 'file'))
     if (output !== undefined)
       return await capture(ipc, args, output)
     const timeout = args.timeout || args.duration || 0

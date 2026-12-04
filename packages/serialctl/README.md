@@ -32,3 +32,24 @@ serialctl daemon stop --json
 - `follow --session <ID> --after <cursor>` 持续输出 NDJSON。`event` 行包含事件序号和原始数据，`gap` 行标出被覆盖的事件数以及可续读的游标，断线时输出 `status` 行。可用 `--duration` 限制订阅时长，或用 `--direction rx` 筛选设备上报。
 - 每个会话保留最近 4096 个事件。串口输入按到达的字节块记录，较大的块最多每 1024 字节切分。事件包含 Base64 原始字节、序号、墙钟时间与主机单调时间。缓冲覆盖用 `missingEvents` 表示。采集期间掉线时，结果会保留已有事件和断线状态。
 - 单次命令用 `--json` 返回一个 JSON 值。`follow` 始终输出 NDJSON。退出码 `0` 表示成功，`2` 表示命令参数错误，`3` 表示等待应答或触发超时，其他运行错误返回 `1`。端口打开失败与后台启动失败使用各自的错误代码。
+
+## 重跑调试流程
+
+把验证过的步骤保存成 JSON 并提交到固件仓库。`run` 在指定的已打开会话中依次执行 `send`、`wait`、`transact` 或 `capture`。启动前会校验全部步骤。`wait` 以匹配到指定字节作为断言，并沿用上一步的游标，能读到发送完成前就抵达的回包。失败时返回步骤编号、游标和已完成步骤的证据，后续步骤停止执行。
+
+```json
+{
+  "version": 1,
+  "steps": [
+    { "command": "send", "options": { "text": "AT+VERSION?", "eol": "crlf" } },
+    { "command": "wait", "options": { "match": "OK", "timeout": "1500ms" } },
+    { "command": "capture", "options": { "duration": "2s", "out": "run.ndjson" } }
+  ]
+}
+```
+
+```powershell
+serialctl run --session $session --file workflow.json --json
+```
+
+`options` 使用 CLI 长选项名，省略前导 `--`，值用字符串填写。捕获文件的相对路径以运行命令的目录为准，已有文件会保留。每次测试可在新的结果目录运行。重跑期间可用独立的 `follow` 观察同一会话。需要根据设备状态选择下一步时，Agent 可继续分别调用 `wait`、`read` 和 `transact`。
