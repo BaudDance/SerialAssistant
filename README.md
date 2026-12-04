@@ -252,6 +252,10 @@ src/
 
 ## 🔧 核心功能 / Core Features
 
+### 本机串口 CLI / Local Serial CLI
+
+Windows 上可用 `serialctl` 让 Agent 或脚本持续读取同一个串口会话、发送并等待应答、抓取时序数据。首次打开会话会自动启动后台进程。安装、命令和数据格式见 [serialctl 使用说明](packages/serialctl/README.md)。
+
 ### 串口连接 / Serial Connection
 
 - 支持 Web Serial API

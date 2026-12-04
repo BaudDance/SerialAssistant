@@ -1,0 +1,24 @@
+{
+  "name": "@bauddance/serialctl",
+  "type": "module",
+  "version": "0.1.0",
+  "license": "MIT",
+  "bin": {
+    "serialctl": "./cli.js"
+  },
+  "files": [
+    "cli.js",
+    "daemon.js",
+    "ipc.js",
+    "session.js"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0"
+  }
+}

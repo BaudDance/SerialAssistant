@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import process from 'node:process'
+// This workspace package uses the Node runner to exercise the installed CLI entry point.
+// eslint-disable-next-line test/no-import-node-test
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { SerialPortMock } from 'serialport'
+import { runDaemon } from './daemon.js'
+
+const exec = promisify(execFile)
+const cli = fileURLToPath(new URL('./cli.js', import.meta.url))
+const windows = { skip: process.platform !== 'win32' }
+
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'serialctl-test-'))
+  const env = { ...process.env, SERIALCTL_STATE_DIR: dir }
+  const call = async (args, cwd = dir) => {
+    try {
+      const { stdout, stderr } = await exec(process.execPath, [cli, ...args, '--json'], { env, cwd, windowsHide: true })
+      assert.equal(stderr, '')
+      return JSON.parse(stdout)
+    }
+    catch (error) {
+      if (error.stdout)
+        return { ...JSON.parse(error.stdout), exitCode: error.code }
+      throw error
+    }
+  }
+  t.after(async () => {
+    await call(['daemon', 'stop'])
+    await rm(dir, { recursive: true, force: true })
+  })
+  return { dir, call, env }
+}
+
+test('concurrent first calls share the daemon and report serial open errors', windows, async (t) => {
+  const { call } = await fixture(t)
+  assert.deepEqual(await call(['daemon', 'status']), { running: false })
+  const commands = Array.from({ length: 5 }, () => call(['session', 'open', '--port', 'COM99999']))
+  const results = await Promise.all(commands)
+  for (const result of results) {
+    assert.equal(result.exitCode, 1)
+    assert.equal(result.error.code, 'OPEN_FAILED')
+  }
+  const first = await call(['daemon', 'status'])
+  assert.ok(first.pid > 0)
+  assert.deepEqual(await call(['daemon', 'status'], tmpdir()), first)
+  assert.deepEqual(await call(['daemon', 'stop']), { stopped: true })
+  const restarted = await call(['session', 'open', '--port', 'COM99999'])
+  assert.equal(restarted.error.code, 'OPEN_FAILED')
+  assert.notEqual((await call(['daemon', 'status'])).pid, first.pid)
+})
+
+test('session survives CLI exits and captures split responses and timed samples', windows, async (t) => {
+  const { dir, call, env } = await fixture(t)
+  const { stdout } = await exec(process.execPath, ['--input-type=module', '-e', `import {getIpc} from './ipc.js'; console.log(JSON.stringify(getIpc()))`], { cwd: fileURLToPath(new URL('.', import.meta.url)), env, windowsHide: true })
+  const ipc = JSON.parse(stdout)
+  const path = 'COM77'
+  SerialPortMock.binding.createPort(path)
+  class Device extends SerialPortMock {
+    write(bytes, callback) {
+      const command = bytes.toString()
+      if (command === 'VERSION\r\n') {
+        this.port.emitData(Buffer.from('VER'))
+        setTimeout(() => this.port.emitData(Buffer.from('SION=1')), 20)
+      }
+      if (command === 'STEP') {
+        this.port.emitData(Buffer.from('0,0'))
+        setTimeout(() => this.port.emitData(Buffer.from('1,25')), 20)
+      }
+      return super.write(bytes, callback)
+    }
+  }
+  await runDaemon(ipc, Device)
+  const { sessionId } = await call(['session', 'open', '--port', path])
+  assert.match(sessionId, /^[\da-f-]{36}$/)
+  try {
+    const reused = await call(['session', 'open', '--port', path], tmpdir())
+    assert.equal(reused.sessionId, sessionId)
+    const conflict = await call(['session', 'open', '--port', path, '--baud', '115200'])
+    assert.equal(conflict.error.code, 'PORT_IN_USE')
+    const transaction = await call(['transact', '--session', sessionId, '--text', 'VERSION', '--eol', 'crlf', '--match', 'VERSION=1'])
+    assert.deepEqual(transaction.events.map(event => Buffer.from(event.bytes, 'base64').toString()), ['VERSION\r\n', 'VER', 'SION=1'])
+    assert.deepEqual(transaction.match, { firstSequence: 2, lastSequence: 3 })
+    const timeout = await call(['wait', '--session', sessionId, '--after', '3', '--match', 'VERSION', '--timeout', '15ms'])
+    assert.equal(timeout.error.code, 'TIMEOUT')
+    assert.equal(timeout.exitCode, 3)
+    const out = join(dir, `${randomUUID()}.ndjson`)
+    const capture = await call(['capture', '--session', sessionId, '--duration', '120ms', '--text', 'STEP', '--out', out])
+    assert.equal(capture.eventCount, 3)
+    const [meta, ...samples] = (await readFile(out, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    assert.equal(meta.missingEvents, 0)
+    assert.deepEqual(samples.map(event => Buffer.from(event.bytes, 'base64').toString()), ['STEP', '0,0', '1,25'])
+    const read = await call(['read', '--session', sessionId, '--after', '3', '--direction', 'rx'])
+    assert.deepEqual(read.events.map(event => event.sequence), [5, 6])
+  }
+  finally {
+    await call(['session', 'close', '--session', sessionId])
+  }
+})
